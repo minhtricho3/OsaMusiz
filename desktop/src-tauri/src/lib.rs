@@ -1,6 +1,7 @@
 pub mod audio;
 pub mod commands;
 pub mod database;
+pub mod discord;
 pub mod models;
 pub mod providers;
 pub mod windows;
@@ -8,6 +9,7 @@ pub mod windows;
 use crate::audio::AudioEngine;
 use crate::commands::AppState;
 use crate::database::Database;
+use crate::discord::DiscordRpc;
 use crate::providers::local::LocalMusicProvider;
 use crate::providers::soundcloud::SoundCloudProvider;
 use crate::providers::youtube::YouTubeMusicProvider;
@@ -32,12 +34,15 @@ pub fn run() {
         audio.set_volume(vol);
     }
 
+    let discord = Arc::new(DiscordRpc::new(settings.discord_rpc_enabled));
+
     let app_state = Arc::new(AppState {
         db: Arc::clone(&db),
         audio: Arc::clone(&audio),
         local_provider: Arc::clone(&local_provider),
         soundcloud_provider: Arc::clone(&soundcloud_provider),
         youtube_provider: Arc::clone(&youtube_provider),
+        discord,
     });
 
     // Auto-advance to next track when current track finishes
@@ -156,6 +161,7 @@ pub fn run() {
             commands::server_sync_pull,
             commands::get_settings,
             commands::save_settings,
+            commands::update_discord_presence,
             commands::clear_artwork_cache,
             commands::get_cache_stats,
             commands::enter_mini_player,

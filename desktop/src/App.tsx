@@ -10,11 +10,14 @@ import { SearchPage } from "@/pages/SearchPage";
 import { LibraryPage } from "@/pages/LibraryPage";
 import { SettingsPage } from "@/pages/SettingsPage";
 import { usePlayerStore } from "@/stores/usePlayerStore";
+import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 
 export const App: React.FC = () => {
   const initListeners = usePlayerStore((s) => s.initListeners);
   const route = usePlayerStore((s) => s.route);
   const toast = usePlayerStore((s) => s.toast);
+
+  useKeyboardShortcuts();
 
   useEffect(() => {
     let cleanup: (() => void) | undefined;

@@ -15,6 +15,7 @@ import {
 import { Logo } from "@/components/Logo";
 import { usePlayerStore } from "@/stores/usePlayerStore";
 import { api } from "@/services/api";
+import { t } from "@/i18n";
 import type { NavRoute } from "@/types";
 
 interface NavItem {
@@ -37,6 +38,7 @@ export const Sidebar: React.FC = () => {
   const route = usePlayerStore((s) => s.route);
   const setRoute = usePlayerStore((s) => s.setRoute);
   const collapsed = usePlayerStore((s) => s.settings?.sidebar_collapsed ?? false);
+  const lang = usePlayerStore((s) => s.settings?.language ?? "en");
   const updateSettings = usePlayerStore((s) => s.updateSettings);
   const showToast = usePlayerStore((s) => s.showToast);
   const serverStatus = usePlayerStore((s) => s.serverStatus);
@@ -91,11 +93,12 @@ export const Sidebar: React.FC = () => {
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = route === item.id;
+            const label = t(lang, item.id);
             return (
               <button
                 key={item.id}
                 onClick={() => setRoute(item.id)}
-                title={collapsed ? item.label : undefined}
+                title={collapsed ? label : undefined}
                 className={`group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13.5px] font-medium transition-all duration-150 cursor-pointer ${
                   collapsed ? "justify-center px-0" : ""
                 } ${
@@ -115,7 +118,7 @@ export const Sidebar: React.FC = () => {
                       : "text-[#8A8A8A] group-hover:text-white shrink-0"
                   }
                 />
-                {!collapsed && <span className="truncate">{item.label}</span>}
+                {!collapsed && <span className="truncate">{label}</span>}
               </button>
             );
           })}
@@ -146,10 +149,10 @@ export const Sidebar: React.FC = () => {
           {!collapsed && (
             <div className="min-w-0 text-left flex-1">
               <div className="truncate font-semibold leading-tight">
-                {serverStatus?.user ? serverStatus.user.username : "Sign In"}
+                {serverStatus?.user ? serverStatus.user.username : t(lang, "signIn")}
               </div>
               <div className="text-[10.5px] text-[#A0A0A0] truncate">
-                {serverStatus?.user ? serverStatus.user.email : "Account & Sync"}
+                {serverStatus?.user ? serverStatus.user.email : t(lang, "accountSync")}
               </div>
             </div>
           )}
@@ -157,13 +160,13 @@ export const Sidebar: React.FC = () => {
 
         <button
           onClick={handleImport}
-          title="Import Local Music Folder"
+          title={t(lang, "importFolder")}
           className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-[13px] font-medium bg-white/[0.04] hover:bg-[#D8F5C4]/[0.14] text-white/85 hover:text-[#D8F5C4] border border-white/[0.06] transition-colors cursor-pointer ${
             collapsed ? "justify-center px-0" : ""
           }`}
         >
           <FolderPlus size={17} className="shrink-0" />
-          {!collapsed && <span className="truncate">Import Folder</span>}
+          {!collapsed && <span className="truncate">{t(lang, "importFolder")}</span>}
         </button>
 
         {collapsed && (

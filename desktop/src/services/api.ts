@@ -173,6 +173,14 @@ export const api = {
   getSettings: () => invoke<AppSettings>("get_settings"),
   saveSettings: (settings: AppSettings) =>
     invoke<void>("save_settings", { settings }),
+  updateDiscordPresence: (payload: {
+    title: string | null;
+    artist: string | null;
+    artworkUrl: string | null;
+    isPlaying: boolean;
+    positionMs: number;
+    durationMs: number;
+  }) => invoke<void>("update_discord_presence", payload),
   clearArtworkCache: () => invoke<number>("clear_artwork_cache"),
   getCacheStats: () =>
     invoke<{ cache_bytes: number; total_tracks: number; db_path: string }>(

@@ -252,6 +252,12 @@ pub struct AppSettings {
     pub visualizer_mode: String,
     pub background_behavior: String,
     pub sidebar_collapsed: bool,
+    #[serde(default = "default_true_bool")]
+    pub discord_rpc_enabled: bool,
+}
+
+fn default_true_bool() -> bool {
+    true
 }
 
 impl Default for AppSettings {
@@ -279,6 +285,7 @@ impl Default for AppSettings {
             visualizer_mode: "bars".to_string(),
             background_behavior: "mini_player".to_string(),
             sidebar_collapsed: false,
+            discord_rpc_enabled: true,
         }
     }
 }

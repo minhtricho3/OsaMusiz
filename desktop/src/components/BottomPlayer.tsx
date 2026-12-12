@@ -16,6 +16,7 @@ import {
   Mic2,
   PictureInPicture2,
   Loader2,
+  Moon,
 } from "lucide-react";
 import { Artwork } from "@/components/Artwork";
 import { usePlayerStore } from "@/stores/usePlayerStore";
@@ -87,7 +88,33 @@ export const BottomPlayer: React.FC = () => {
   const setVolume = usePlayerStore((s) => s.setVolume);
   const playNextInQueue = usePlayerStore((s) => s.playNextInQueue);
   const playPreviousInQueue = usePlayerStore((s) => s.playPreviousInQueue);
+  const showToast = usePlayerStore((s) => s.showToast);
   const [prevVolume, setPrevVolume] = useState(0.8);
+  const [sleepMinsLeft, setSleepMinsLeft] = useState<number | null>(null);
+
+  React.useEffect(() => {
+    if (sleepMinsLeft === null) return;
+    if (sleepMinsLeft <= 0) {
+      setSleepMinsLeft(null);
+      if (usePlayerStore.getState().playback.playback_status === "playing") {
+        void togglePlayPause();
+      }
+      showToast("Sleep timer finished · Playback paused");
+      return;
+    }
+    const id = window.setTimeout(() => {
+      setSleepMinsLeft((m) => (m !== null ? m - 1 : null));
+    }, 60_000);
+    return () => window.clearTimeout(id);
+  }, [sleepMinsLeft]);
+
+  const cycleSleepTimer = () => {
+    const steps = [null, 15, 30, 45, 60];
+    const idx = steps.indexOf(sleepMinsLeft);
+    const next = steps[(idx + 1) % steps.length];
+    setSleepMinsLeft(next);
+    showToast(next ? `Sleep timer set: ${next} min` : "Sleep timer off");
+  };
 
   const isPlaying = status === "playing";
   const isLoading = status === "loading" || status === "buffering";
@@ -208,8 +235,25 @@ export const BottomPlayer: React.FC = () => {
         <ProgressBar />
       </div>
 
-      {/* Right: EQ, Queue, Lyrics, Volume, Mini Player */}
-      <div className="flex items-center justify-end gap-1.5 w-[280px]">
+      {/* Right: EQ, Queue, Lyrics, Sleep Timer, Volume, Mini Player */}
+      <div className="flex items-center justify-end gap-1.5 w-[310px]">
+        <button
+          onClick={cycleSleepTimer}
+          title={sleepMinsLeft ? `Sleep Timer: ${sleepMinsLeft}m left` : "Sleep Timer"}
+          className={`relative p-2 rounded-lg transition-colors cursor-pointer ${
+            sleepMinsLeft
+              ? "text-[#D8F5C4] bg-[#D8F5C4]/10"
+              : "text-[#A0A0A0] hover:text-white hover:bg-white/[0.05]"
+          }`}
+        >
+          <Moon size={16} />
+          {sleepMinsLeft && (
+            <span className="absolute -top-0.5 -right-0.5 text-[9px] font-bold px-1 rounded-full bg-[#D8F5C4] text-[#080808]">
+              {sleepMinsLeft}
+            </span>
+          )}
+        </button>
+
         <button
           onClick={() => toggleRightPanel("eq")}
           title="Equalizer & Visualizer"

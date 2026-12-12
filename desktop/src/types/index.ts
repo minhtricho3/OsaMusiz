@@ -140,6 +140,7 @@ export interface AppSettings {
   visualizer_mode: string;
   background_behavior: string;
   sidebar_collapsed: boolean;
+  discord_rpc_enabled?: boolean;
 }
 
 export interface SoundCloudAuthStatus {

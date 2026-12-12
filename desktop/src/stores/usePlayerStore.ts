@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import { api } from "@/services/api";
 import { ytController } from "@/components/YouTubeEmbedPlayer";
 import type {
@@ -23,6 +23,7 @@ interface PlayerStore {
   libraryRevision: number;
   toast: string | null;
   activeYouTubeTrack: Track | null;
+  playedTrackIds: string[];
   serverStatus: ServerStatus | null;
   accountModalOpen: boolean;
 
@@ -81,6 +82,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   libraryRevision: 0,
   toast: null,
   activeYouTubeTrack: null,
+  playedTrackIds: [],
   serverStatus: null,
   accountModalOpen: false,
 
@@ -139,11 +141,32 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
       set((s) => ({ libraryRevision: s.libraryRevision + 1 }));
     });
 
+    // Cross-window sync for Floating Mini Player when playing YouTube Music
+    const unlistenMiniReq = await listen("yt-mini-request-sync", () => {
+      const s = get();
+      if (s.activeYouTubeTrack) {
+        void emit("yt-mini-sync", {
+          track: s.activeYouTubeTrack,
+          status: s.playback.playback_status,
+          positionMs: s.positionMs,
+          durationMs: s.playback.duration_ms || s.activeYouTubeTrack.duration_ms || 0,
+        });
+      }
+    });
+
+    const unlistenMiniCtrl = await listen<string>("yt-mini-control", (ev) => {
+      if (ev.payload === "toggle") void get().togglePlayPause();
+      else if (ev.payload === "next") void get().playNextInQueue(true);
+      else if (ev.payload === "prev") void get().playPreviousInQueue();
+    });
+
     return () => {
       unlistenState();
       unlistenPos();
       unlistenVis();
       unlistenLib();
+      unlistenMiniReq();
+      unlistenMiniCtrl();
     };
   },
 
@@ -193,6 +216,12 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
       get().showToast("This track is unavailable for streaming.");
       return;
     }
+    set((s) => ({
+      playedTrackIds: [
+        track.id,
+        ...s.playedTrackIds.filter((id) => id !== track.id),
+      ].slice(0, 40),
+    }));
     if (track.source_type === "youtube") {
       const nextQueue = queue ?? (get().playback.queue.length ? get().playback.queue : [track]);
       const idx = nextQueue.findIndex((t) => t.id === track.id);
@@ -215,6 +244,12 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
           error_message: null,
         },
       }));
+      void emit("yt-mini-sync", {
+        track,
+        status: "loading",
+        positionMs: 0,
+        durationMs: track.duration_ms,
+      });
       try {
         await api.playTrack(track, finalQueue);
       } catch {
@@ -224,6 +259,12 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     }
     ytController.stop();
     set({ activeYouTubeTrack: null });
+    void emit("yt-mini-sync", {
+      track: null,
+      status: "stopped",
+      positionMs: 0,
+      durationMs: 0,
+    });
     try {
       await api.playTrack(track, queue);
     } catch (err) {
@@ -268,33 +309,111 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   },
 
   playNextInQueue: async (userTriggered = true) => {
-    const { activeYouTubeTrack, playback, playTrack } = get();
+    const { activeYouTubeTrack, playback, playedTrackIds, playTrack, showToast } = get();
+    const current = activeYouTubeTrack ?? playback.current_track;
+    const q = playback.queue;
+    const cur = playback.queue_index ?? (current ? q.findIndex((t) => t.id === current.id) : -1);
+
+    if (!userTriggered && playback.repeat_mode === "one" && current) {
+      if (activeYouTubeTrack) {
+        ytController.seekMs(0);
+        ytController.play();
+      } else {
+        await api.seek(0);
+        await api.resume();
+      }
+      return;
+    }
+
+    // 1. If queue has another unplayed track ahead (or shuffle is ON with multiple tracks)
+    if (q.length > 1) {
+      let nextIdx: number | null = null;
+      if (playback.shuffle) {
+        const candidates = q
+          .map((t, i) => ({ t, i }))
+          .filter(({ t, i }) => i !== cur && !playedTrackIds.slice(0, 6).includes(t.id));
+        if (candidates.length > 0) {
+          nextIdx = candidates[Math.floor(Math.random() * candidates.length)].i;
+        } else {
+          nextIdx = (cur + 1) % q.length;
+        }
+      } else if (cur >= 0 && cur + 1 < q.length) {
+        nextIdx = cur + 1;
+      } else if (playback.repeat_mode === "all") {
+        nextIdx = 0;
+      }
+
+      if (nextIdx !== null && q[nextIdx]) {
+        await playTrack(q[nextIdx], q);
+        return;
+      }
+    }
+
+    // 2. Smart Auto-Play: automatically pick a random song with the SAME THEME / VIBE!
+    if (current) {
+      const cleanTitle = current.title
+        .replace(/\(official.*?\)|\[.*?\]|\|.*$/gi, "")
+        .trim();
+      const artist = current.artist
+        .replace(/official|vevo|topic|channel/gi, "")
+        .trim();
+      const themeQuery =
+        artist.length >= 2
+          ? `${artist} music`
+          : cleanTitle.split(" ").slice(0, 3).join(" ") || "music mix";
+
+      if (current.source_type === "youtube" || get().serverStatus?.online) {
+        try {
+          const res = await api.searchMusic(themeQuery, 15);
+          const fresh = res.tracks.items.filter(
+            (t) =>
+              t.id !== current.id &&
+              t.availability !== "BLOCKED" &&
+              !playedTrackIds.includes(t.id)
+          );
+          const pool = fresh.length > 0
+            ? fresh
+            : res.tracks.items.filter((t) => t.id !== current.id && t.availability !== "BLOCKED");
+          if (pool.length > 0) {
+            const pick = pool[Math.floor(Math.random() * pool.length)];
+            const expandedQueue = [...q, ...pool.filter((p) => !q.some((x) => x.id === p.id))];
+            showToast(`Auto-Play · ${pick.title}`);
+            await playTrack(pick, expandedQueue);
+            return;
+          }
+        } catch {
+          // Fall back to local library below
+        }
+      }
+
+      // Offline / Local library fallback: pick random track from same artist/genre or library
+      try {
+        const allLocal = await api.getTracks("local", 150, 0);
+        const sameVibe = allLocal.filter(
+          (t) =>
+            t.id !== current.id &&
+            !playedTrackIds.slice(0, 10).includes(t.id) &&
+            (t.artist === current.artist || (current.genre && t.genre === current.genre))
+        );
+        const pool =
+          sameVibe.length > 0
+            ? sameVibe
+            : allLocal.filter((t) => t.id !== current.id);
+        if (pool.length > 0) {
+          const pick = pool[Math.floor(Math.random() * pool.length)];
+          const expandedQueue = [...q, pick];
+          showToast(`Auto-Play · ${pick.title}`);
+          await playTrack(pick, expandedQueue);
+          return;
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    // Final fallback to Rust queue
     if (!activeYouTubeTrack) {
       await api.next();
-      return;
-    }
-    const q = playback.queue;
-    if (q.length === 0) return;
-    const cur = playback.queue_index ?? 0;
-
-    if (!userTriggered && playback.repeat_mode === "one") {
-      ytController.seekMs(0);
-      ytController.play();
-      return;
-    }
-
-    let nextIdx: number | null = null;
-    if (playback.shuffle && q.length > 1) {
-      nextIdx = Math.floor(Math.random() * q.length);
-      if (nextIdx === cur) nextIdx = (cur + 1) % q.length;
-    } else if (cur + 1 < q.length) {
-      nextIdx = cur + 1;
-    } else if (playback.repeat_mode === "all") {
-      nextIdx = 0;
-    }
-
-    if (nextIdx !== null && q[nextIdx]) {
-      await playTrack(q[nextIdx], q);
     }
   },
 
@@ -318,23 +437,49 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     }
   },
 
-  syncYouTubeStatus: (status) =>
+  syncYouTubeStatus: (status) => {
     set((s) => ({
       playback: { ...s.playback, playback_status: status },
-    })),
+    }));
+    const s = get();
+    if (s.activeYouTubeTrack) {
+      void emit("yt-mini-sync", {
+        track: s.activeYouTubeTrack,
+        status,
+        positionMs: s.positionMs,
+        durationMs: s.playback.duration_ms || s.activeYouTubeTrack.duration_ms || 0,
+      });
+    }
+  },
 
-  syncYouTubeProgress: (posMs, durMs) =>
+  syncYouTubeProgress: (posMs, durMs) => {
     set((s) => ({
       positionMs: posMs,
       playback:
         durMs > 0 && durMs !== s.playback.duration_ms
           ? { ...s.playback, duration_ms: durMs }
           : s.playback,
-    })),
+    }));
+    const s = get();
+    if (s.activeYouTubeTrack) {
+      void emit("yt-mini-sync", {
+        track: s.activeYouTubeTrack,
+        status: s.playback.playback_status,
+        positionMs: posMs,
+        durationMs: durMs || s.playback.duration_ms || s.activeYouTubeTrack.duration_ms || 0,
+      });
+    }
+  },
 
   clearYouTubeTrack: () => {
     ytController.stop();
     set({ activeYouTubeTrack: null });
+    void emit("yt-mini-sync", {
+      track: null,
+      status: "stopped",
+      positionMs: 0,
+      durationMs: 0,
+    });
   },
 
   toggleFavorite: async (track) => {

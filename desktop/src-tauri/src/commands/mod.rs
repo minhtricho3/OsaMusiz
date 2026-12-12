@@ -1,5 +1,6 @@
 use crate::audio::AudioEngine;
 use crate::database::Database;
+use crate::discord::DiscordRpc;
 use crate::models::{
     Album, AppSettings, Artist, AudioDeviceInfo, HomeData, LyricsData, PaginatedTracks,
     PlaybackSource, PlaybackStateSnapshot, Playlist, RepeatMode, ScanResult, SearchResults,
@@ -21,6 +22,7 @@ pub struct AppState {
     pub local_provider: Arc<LocalMusicProvider>,
     pub soundcloud_provider: Arc<SoundCloudProvider>,
     pub youtube_provider: Arc<YouTubeMusicProvider>,
+    pub discord: Arc<DiscordRpc>,
 }
 
 impl AppState {
@@ -494,8 +496,8 @@ pub fn clear_recent_searches(state: State<'_, Arc<AppState>>) -> Result<(), Stri
 // --- Lyrics ---
 
 #[tauri::command]
-pub fn get_track_lyrics(track: Track) -> Option<LyricsData> {
-    load_track_lyrics(&track)
+pub async fn get_track_lyrics(track: Track) -> Result<Option<LyricsData>, String> {
+    Ok(load_track_lyrics(&track).await)
 }
 
 // --- SoundCloud & Server ---
@@ -1069,8 +1071,29 @@ pub fn save_settings(
     state.audio.set_crossfade(settings.crossfade_secs);
     state.audio.set_visualizer(settings.visualizer_enabled);
     state.audio.set_output_device(settings.output_device.clone());
+    state.discord.set_enabled(settings.discord_rpc_enabled);
     state.db.enforce_artwork_cache_limit(settings.artwork_cache_limit_mb);
     state.db.save_settings(&settings)
+}
+
+#[tauri::command]
+pub fn update_discord_presence(
+    state: State<'_, Arc<AppState>>,
+    title: Option<String>,
+    artist: Option<String>,
+    artwork_url: Option<String>,
+    is_playing: bool,
+    position_ms: u64,
+    duration_ms: u64,
+) {
+    state.discord.update_presence(
+        title.as_deref(),
+        artist.as_deref(),
+        artwork_url.as_deref(),
+        is_playing,
+        position_ms,
+        duration_ms,
+    );
 }
 
 #[tauri::command]

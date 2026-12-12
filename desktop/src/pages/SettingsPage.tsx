@@ -122,6 +122,23 @@ export const SettingsPage: React.FC = () => {
             className="accent-[#D8F5C4] w-4 h-4"
           />
         </label>
+
+        <label className="flex items-center justify-between cursor-pointer">
+          <div>
+            <div className="text-[13.5px] text-white">Discord Rich Presence</div>
+            <div className="text-[11.5px] text-[#A0A0A0]">
+              Show currently playing track & artwork on your Discord profile
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={settings.discord_rpc_enabled ?? true}
+            onChange={(e) =>
+              void updateSettings({ discord_rpc_enabled: e.target.checked })
+            }
+            className="accent-[#D8F5C4] w-4 h-4"
+          />
+        </label>
       </section>
 
       {/* PLAYBACK & AUDIO */}

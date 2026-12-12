@@ -96,7 +96,9 @@ export const RightPanel: React.FC = () => {
   const updateSettings = usePlayerStore((s) => s.updateSettings);
 
   const [lyrics, setLyrics] = useState<LyricsData | null>(null);
+  const [lyricOffsetMs, setLyricOffsetMs] = useState(0);
   const activeLineRef = useRef<HTMLDivElement | null>(null);
+  const seekTo = usePlayerStore((s) => s.seekTo);
 
   useEffect(() => {
     if (rightPanel !== "lyrics") return;
@@ -114,11 +116,12 @@ export const RightPanel: React.FC = () => {
     };
   }, [rightPanel, playback.current_track?.id]);
 
-  // Compute active synced lyric line index
+  // Compute active synced lyric line index (with user timing offset)
   let activeLyricIdx = -1;
+  const effectivePos = positionMs + lyricOffsetMs;
   if (lyrics?.synced.length) {
     for (let i = 0; i < lyrics.synced.length; i++) {
-      if (positionMs >= lyrics.synced[i].time_ms) {
+      if (effectivePos >= lyrics.synced[i].time_ms) {
         activeLyricIdx = i;
       } else {
         break;
@@ -264,14 +267,43 @@ export const RightPanel: React.FC = () => {
                 </p>
               </div>
             ) : lyrics.synced.length > 0 ? (
-              <div className="flex flex-col gap-3 py-4">
+              <div className="flex flex-col gap-3 py-2">
+                {/* Lyrics Timing Offset Control */}
+                <div className="flex items-center justify-between text-[11px] bg-[#141414] border border-white/[0.07] rounded-xl px-2.5 py-1.5 mb-1">
+                  <span className="text-[#A0A0A0]">Sync Offset</span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => setLyricOffsetMs((o) => o - 500)}
+                      className="px-1.5 py-0.5 rounded bg-white/[0.08] hover:bg-white/[0.15] text-white cursor-pointer"
+                    >
+                      -0.5s
+                    </button>
+                    <span className="tabular-nums text-[#D8F5C4] w-10 text-center">
+                      {(lyricOffsetMs / 1000).toFixed(1)}s
+                    </span>
+                    <button
+                      onClick={() => setLyricOffsetMs((o) => o + 500)}
+                      className="px-1.5 py-0.5 rounded bg-white/[0.08] hover:bg-white/[0.15] text-white cursor-pointer"
+                    >
+                      +0.5s
+                    </button>
+                    {lyricOffsetMs !== 0 && (
+                      <button
+                        onClick={() => setLyricOffsetMs(0)}
+                        className="text-[#A0A0A0] hover:text-white ml-1 cursor-pointer"
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+                </div>
                 {lyrics.synced.map((line, i) => {
                   const active = i === activeLyricIdx;
                   return (
                     <div
                       key={`${line.time_ms}-${i}`}
                       ref={active ? activeLineRef : null}
-                      onClick={() => void api.seek(line.time_ms)}
+                      onClick={() => void seekTo(Math.max(0, line.time_ms - lyricOffsetMs))}
                       className={`text-[14px] leading-relaxed cursor-pointer transition-all duration-150 ${
                         active
                           ? "text-[#D8F5C4] font-semibold scale-[1.02] origin-left"

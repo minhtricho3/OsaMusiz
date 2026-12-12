@@ -6,6 +6,7 @@ import {
   Heart,
   ExternalLink,
   FolderPlus,
+  Share2,
 } from "lucide-react";
 import { api } from "@/services/api";
 import { usePlayerStore } from "@/stores/usePlayerStore";
@@ -124,15 +125,27 @@ export const TrackMenu: React.FC<TrackMenuProps> = ({ track, queueContext }) => 
           )}
 
           {track.permalink_url && (
-            <button
-              onClick={() => {
-                setOpen(false);
-                void api.openExternalUrl(track.permalink_url!);
-              }}
-              className="w-full px-3 py-2 flex items-center gap-2.5 text-[#D8F5C4] hover:bg-white/[0.07] border-t border-white/[0.08] mt-1 cursor-pointer"
-            >
-              <ExternalLink size={14} /> Open on SoundCloud
-            </button>
+            <>
+              <button
+                onClick={() => {
+                  setOpen(false);
+                  void navigator.clipboard.writeText(track.permalink_url!);
+                  showToast("Copied track link to clipboard!");
+                }}
+                className="w-full px-3 py-2 flex items-center gap-2.5 text-white/90 hover:bg-white/[0.07] border-t border-white/[0.08] mt-1 cursor-pointer"
+              >
+                <Share2 size={14} /> Copy Share Link
+              </button>
+              <button
+                onClick={() => {
+                  setOpen(false);
+                  void api.openExternalUrl(track.permalink_url!);
+                }}
+                className="w-full px-3 py-2 flex items-center gap-2.5 text-[#D8F5C4] hover:bg-white/[0.07] cursor-pointer"
+              >
+                <ExternalLink size={14} /> Open Source Link
+              </button>
+            </>
           )}
         </div>
       )}
