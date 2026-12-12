@@ -269,7 +269,7 @@ impl Default for AppSettings {
             eq_bands: [0.0; 10],
             bass_boost: 0.0,
             audio_quality: "high".to_string(),
-            server_url: "http://127.0.0.1:8787".to_string(),
+            server_url: "http://ofsg1.stacloudnodes.eu.cc:45555".to_string(),
             enable_online_music: true,
             soundcloud_client_id: String::new(),
             youtube_api_key: String::new(),
