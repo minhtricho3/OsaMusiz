@@ -429,18 +429,36 @@ pub async fn search_music(
         state.youtube_provider.search_tracks(&q, lim, None),
     );
 
-    let mut tracks = local_tracks.map(|p| p.items).unwrap_or_default();
+    let mut seen_ids = std::collections::HashSet::new();
+    let mut tracks: Vec<Track> = Vec::new();
     let mut next_href = None;
+
+    // Prefer fresh online results first (they carry accurate durations & artwork), then local tracks
     if let Ok(yt) = yt_tracks {
-        tracks.extend(yt.items);
+        for t in yt.items {
+            if seen_ids.insert(t.id.clone()) {
+                tracks.push(t);
+            }
+        }
         if yt.next_href.is_some() {
             next_href = yt.next_href;
         }
     }
     if let Ok(sc) = sc_tracks {
-        tracks.extend(sc.items);
+        for t in sc.items {
+            if seen_ids.insert(t.id.clone()) {
+                tracks.push(t);
+            }
+        }
         if next_href.is_none() {
             next_href = sc.next_href;
+        }
+    }
+    if let Ok(loc) = local_tracks {
+        for t in loc.items {
+            if seen_ids.insert(t.id.clone()) {
+                tracks.push(t);
+            }
         }
     }
 

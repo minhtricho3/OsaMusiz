@@ -18,7 +18,8 @@ import {
   Loader2,
   Moon,
 } from "lucide-react";
-import { Artwork } from "@/components/Artwork";
+import { CrossfadeArtwork } from "@/components/CrossfadeArtwork";
+import { PlayingIndicator } from "@/components/PlayingIndicator";
 import { usePlayerStore } from "@/stores/usePlayerStore";
 import { api, formatDuration } from "@/services/api";
 import type { RepeatMode } from "@/types";
@@ -136,17 +137,21 @@ export const BottomPlayer: React.FC = () => {
 
   return (
     <footer className="h-[82px] bg-[#0B0B0B] border-t border-white/[0.08] px-5 flex items-center justify-between gap-4 shrink-0 select-none z-20">
-      {/* Left: Current Track */}
+      {/* Left: Current Track with Crossfade Cover & Smooth Title Swap */}
       <div className="flex items-center gap-3.5 w-[280px] min-w-0">
-        <Artwork
+        <CrossfadeArtwork
           artworkPath={track?.artwork_path}
           artworkUrl={track?.artwork_url}
           alt={track?.title ?? "No track"}
           className="w-12 h-12 rounded-xl shadow-md"
         />
-        <div className="min-w-0 flex-1">
-          <div className="text-[13.5px] font-semibold text-white truncate">
-            {track ? track.title : "Nothing playing"}
+        <div
+          key={track?.id ?? "empty"}
+          className="osa-lyric-swap min-w-0 flex-1"
+        >
+          <div className="text-[13.5px] font-semibold text-white truncate flex items-center gap-2">
+            {track && isPlaying && <PlayingIndicator playing={isPlaying} />}
+            <span className="truncate">{track ? track.title : "Nothing playing"}</span>
           </div>
           <div className="text-[12px] text-[#A0A0A0] truncate flex items-center gap-1.5">
             <span>{track ? track.artist : "Select a song to start listening"}</span>

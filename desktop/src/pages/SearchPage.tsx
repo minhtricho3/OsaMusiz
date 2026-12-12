@@ -193,7 +193,8 @@ export const SearchPage: React.FC = () => {
                     key={track.id}
                     onClick={() => {
                       if (track.availability !== "BLOCKED") {
-                        void playTrack(track, results.tracks.items);
+                        // Play single track so Next triggers Smart Radio Auto-Next (not duplicate search variants)
+                        void playTrack(track, [track]);
                       }
                     }}
                     className="group flex items-center gap-3.5 p-2.5 rounded-xl bg-[#111111]/70 hover:bg-[#171717] border border-white/[0.05] transition-colors cursor-pointer"
@@ -239,7 +240,7 @@ export const SearchPage: React.FC = () => {
                       ) : (
                         <>
                           <button
-                            onClick={() => void playTrack(track, results.tracks.items)}
+                            onClick={() => void playTrack(track, [track])}
                             title="Play"
                             className="p-1.5 rounded-lg text-[#D8F5C4] hover:bg-[#D8F5C4]/15 cursor-pointer"
                           >

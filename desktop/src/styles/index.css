@@ -177,3 +177,34 @@ input[type="range"].osa-slider:hover::-webkit-slider-thumb {
   transform-origin: bottom;
   animation: osaEqBounce 0.8s ease-in-out infinite;
 }
+
+@keyframes osaLyricSwap {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes osaDotBreathe {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.82);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.15);
+  }
+}
+
+.osa-lyric-swap {
+  animation: osaLyricSwap 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.osa-dot-breathe {
+  animation: osaDotBreathe 1.4s ease-in-out infinite;
+}

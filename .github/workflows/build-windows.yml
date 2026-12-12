@@ -1,4 +1,4 @@
-name: Build OsaMusiz Windows Release
+name: Build OsaMusiz Windows Installer
 
 on:
   push:
@@ -8,6 +8,9 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-windows:
@@ -29,36 +32,29 @@ jobs:
         with:
           workspaces: |
             desktop/src-tauri -> target
-            server -> target
 
       - name: Install desktop dependencies
         working-directory: desktop
         run: npm ci
 
-      - name: Verify frontend TypeScript & Vite build
-        working-directory: desktop
-        run: npm run build
-
-      - name: Build OsaMusiz Desktop & NSIS Installer
+      - name: Build OsaMusiz Windows Installer (OsaMusiz-Setup.exe)
         working-directory: desktop
         run: npx tauri build --bundles nsis
 
-      - name: Build OsaMusiz Backend Server
-        working-directory: server
-        run: cargo build --release
-
-      - name: Package Installer, Portable & Source Archives
+      - name: Prepare OsaMusiz-Setup.exe
         shell: pwsh
         run: |
-          ./scripts/package-windows.ps1
-          Copy-Item -Path "server/target/release/osamusiz-server.exe" -Destination "dist-release/osamusiz-server.exe" -Force
+          New-Item -ItemType Directory -Force -Path "dist-release" | Out-Null
+          $SetupExe = Get-ChildItem -Path "desktop/src-tauri/target/release/bundle/nsis" -Filter "*-setup.exe" | Select-Object -First 1
+          Copy-Item -Path $SetupExe.FullName -Destination "dist-release/OsaMusiz-Setup.exe" -Force
 
-      - name: Upload Windows Artifacts
-        uses: actions/upload-artifact@v4
+      - name: Publish Direct EXE Download on GitHub Releases
+        uses: softprops/action-gh-release@v2
         with:
-          name: OsaMusiz-Windows-x64
-          path: |
-            dist-release/OsaMusiz-Setup.exe
-            dist-release/OsaMusiz-Portable.zip
-            dist-release/OsaMusiz-Source.zip
-            dist-release/osamusiz-server.exe
+          tag_name: latest
+          name: OsaMusiz Latest (Windows x64)
+          body: "Tải trực tiếp **OsaMusiz-Setup.exe** bên dưới và chạy để cài đặt (không cần giải nén .zip)."
+          files: dist-release/OsaMusiz-Setup.exe
+          make_latest: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

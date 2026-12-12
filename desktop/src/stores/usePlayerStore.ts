@@ -158,6 +158,10 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
       if (ev.payload === "toggle") void get().togglePlayPause();
       else if (ev.payload === "next") void get().playNextInQueue(true);
       else if (ev.payload === "prev") void get().playPreviousInQueue();
+      else if (ev.payload === "favorite") {
+        const cur = get().activeYouTubeTrack ?? get().playback.current_track;
+        if (cur) void get().toggleFavorite(cur);
+      }
     });
 
     return () => {
@@ -349,36 +353,76 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
       }
     }
 
-    // 2. Smart Auto-Play: automatically pick a random song with the SAME THEME / VIBE!
+    // 2. Smart Radio Auto-Next: pick a genuinely different, random song with the SAME THEME / ARTIST!
     if (current) {
-      const cleanTitle = current.title
-        .replace(/\(official.*?\)|\[.*?\]|\|.*$/gi, "")
-        .trim();
+      const normalize = (s: string) =>
+        s
+          .toLowerCase()
+          .replace(/\(official.*?\)|\[.*?\]|\|.*$/gi, "")
+          .replace(/official|m\/v|mv|lyrics?|video|audio|hd|4k/gi, "")
+          .replace(/[^\p{L}\p{N}\s]/gu, " ")
+          .replace(/\s+/g, " ")
+          .trim();
+
+      const currentNormTitle = normalize(current.title);
+      const currentCoreWords = currentNormTitle
+        .split(" ")
+        .filter((w) => w.length >= 2);
+
+      // Checks if candidate is just another upload/remix/lyrics video of the exact same song
+      const isSameSongVariant = (candidateTitle: string) => {
+        const candNorm = normalize(candidateTitle);
+        if (!candNorm || !currentNormTitle) return false;
+        if (candNorm.includes(currentNormTitle) || currentNormTitle.includes(candNorm)) {
+          return true;
+        }
+        if (currentCoreWords.length >= 2) {
+          const overlap = currentCoreWords.filter((w) => candNorm.includes(w)).length;
+          if (overlap / currentCoreWords.length >= 0.7) return true;
+        }
+        return false;
+      };
+
       const artist = current.artist
         .replace(/official|vevo|topic|channel/gi, "")
         .trim();
-      const themeQuery =
-        artist.length >= 2
-          ? `${artist} music`
-          : cleanTitle.split(" ").slice(0, 3).join(" ") || "music mix";
+
+      // Rotate diverse radio queries so repeated Next clicks discover fresh songs in the same vibe
+      const queries = artist.length >= 2
+        ? [
+            `${artist} official mv`,
+            `nhạc ${artist}`,
+            `${artist} playlist hit`,
+          ]
+        : [`${currentNormTitle.split(" ").slice(0, 2).join(" ")} music`];
+      const themeQuery = queries[Math.floor(Math.random() * queries.length)];
 
       if (current.source_type === "youtube" || get().serverStatus?.online) {
         try {
-          const res = await api.searchMusic(themeQuery, 15);
-          const fresh = res.tracks.items.filter(
+          const res = await api.searchMusic(themeQuery, 20);
+          // Filter out: blocked, already played, same-song variants, and >10 min compilation videos
+          const strictPool = res.tracks.items.filter(
             (t) =>
               t.id !== current.id &&
               t.availability !== "BLOCKED" &&
-              !playedTrackIds.includes(t.id)
+              !playedTrackIds.includes(t.id) &&
+              !isSameSongVariant(t.title) &&
+              (t.duration_ms === 0 || (t.duration_ms >= 60_000 && t.duration_ms <= 600_000))
           );
-          const pool = fresh.length > 0
-            ? fresh
-            : res.tracks.items.filter((t) => t.id !== current.id && t.availability !== "BLOCKED");
+          const pool =
+            strictPool.length > 0
+              ? strictPool
+              : res.tracks.items.filter(
+                  (t) =>
+                    t.id !== current.id &&
+                    t.availability !== "BLOCKED" &&
+                    !playedTrackIds.includes(t.id)
+                );
           if (pool.length > 0) {
             const pick = pool[Math.floor(Math.random() * pool.length)];
-            const expandedQueue = [...q, ...pool.filter((p) => !q.some((x) => x.id === p.id))];
-            showToast(`Auto-Play · ${pick.title}`);
-            await playTrack(pick, expandedQueue);
+            showToast(`Radio · ${pick.title}`);
+            // Keep queue focused on single radio flow so every Next discovers a fresh random song
+            await playTrack(pick, [pick]);
             return;
           }
         } catch {
@@ -487,16 +531,29 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
       const nextFav = await api.toggleFavorite(track);
       set((s) => {
         const cur = s.playback.current_track;
-        if (cur && cur.id === track.id) {
-          return {
-            playback: {
-              ...s.playback,
-              current_track: { ...cur, is_favorite: nextFav },
-            },
-          };
-        }
-        return {};
+        const yt = s.activeYouTubeTrack;
+        const updatedYt =
+          yt && yt.id === track.id ? { ...yt, is_favorite: nextFav } : yt;
+        const updatedCur =
+          cur && cur.id === track.id ? { ...cur, is_favorite: nextFav } : cur;
+        return {
+          activeYouTubeTrack: updatedYt,
+          playback: {
+            ...s.playback,
+            current_track: updatedCur,
+          },
+        };
       });
+      const st = get();
+      if (st.activeYouTubeTrack && st.activeYouTubeTrack.id === track.id) {
+        void emit("yt-mini-sync", {
+          track: st.activeYouTubeTrack,
+          status: st.playback.playback_status,
+          positionMs: st.positionMs,
+          durationMs:
+            st.playback.duration_ms || st.activeYouTubeTrack.duration_ms || 0,
+        });
+      }
     } catch (err) {
       get().showToast(String(err));
     }
