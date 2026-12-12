@@ -234,7 +234,7 @@ impl LocalMusicProvider {
                             let pic_hash = format!("{:x}", pic_hasher.finalize());
                             let ext = match pic.mime_type() {
                                 Some(lofty::picture::MimeType::Png) => "png",
-                                Some(lofty::picture::MimeType::Webp) => "webp",
+                                Some(lofty::picture::MimeType::Gif) => "gif",
                                 _ => "jpg",
                             };
                             let target = self.db.artwork_path_for_hash(&pic_hash[..16], ext);

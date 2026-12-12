@@ -843,7 +843,7 @@ fn open_playback(
             && cfg.max_sample_rate().0 >= sample_rate
         {
             chosen_config = Some(cpal::StreamConfig {
-                _channels: 2,
+                channels: 2,
                 sample_rate: cpal::SampleRate(sample_rate),
                 buffer_size: cpal::BufferSize::Default,
             });
