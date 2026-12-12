@@ -538,17 +538,17 @@ fn server_base_url(state: &AppState) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub async fn get_server_status(state: State<'_, Arc<AppState>>) -> ServerStatus {
+pub async fn get_server_status(state: State<'_, Arc<AppState>>) -> Result<ServerStatus, String> {
     let settings = state.db.get_settings();
     let base = settings.server_url.trim().trim_end_matches('/').to_string();
     if !settings.enable_online_music || base.is_empty() {
-        return ServerStatus {
+        return Ok(ServerStatus {
             online: false,
             server_url: base,
             youtube_configured: false,
             soundcloud_configured: false,
             user: None,
-        };
+        });
     }
 
     let client = reqwest::Client::builder()
@@ -562,13 +562,13 @@ pub async fn get_server_status(state: State<'_, Arc<AppState>>) -> ServerStatus 
     };
 
     let Some(h) = health else {
-        return ServerStatus {
+        return Ok(ServerStatus {
             online: false,
             server_url: base,
             youtube_configured: false,
             soundcloud_configured: false,
             user: None,
-        };
+        });
     };
 
     let yt_ok = h
@@ -598,13 +598,13 @@ pub async fn get_server_status(state: State<'_, Arc<AppState>>) -> ServerStatus 
         }
     }
 
-    ServerStatus {
+    Ok(ServerStatus {
         online: true,
         server_url: base,
         youtube_configured: yt_ok,
         soundcloud_configured: sc_ok,
         user,
-    }
+    })
 }
 
 #[tauri::command]
