@@ -28,6 +28,10 @@ async fn main() {
     let client_id = std::env::var("SOUNDCLOUD_CLIENT_ID").unwrap_or_default();
     let client_secret = std::env::var("SOUNDCLOUD_CLIENT_SECRET").unwrap_or_default();
     let youtube_api_key = std::env::var("YOUTUBE_API_KEY").unwrap_or_default();
+    let google_client_id = std::env::var("GOOGLE_CLIENT_ID").unwrap_or_default();
+    let google_client_secret = std::env::var("GOOGLE_CLIENT_SECRET").unwrap_or_default();
+    let public_server_url = std::env::var("PUBLIC_SERVER_URL")
+        .unwrap_or_else(|_| format!("http://{bind_addr}"));
     let cache_ttl: u64 = std::env::var("CACHE_TTL_SECS")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -60,6 +64,10 @@ async fn main() {
         rate_limiter: RateLimiter::new(rate_limit),
         http,
         youtube_api_key,
+        google_client_id,
+        google_client_secret,
+        public_server_url,
+        pending_google: parking_lot::Mutex::new(std::collections::HashMap::new()),
     });
 
     let app = build_router(state).layer(

@@ -4,7 +4,7 @@ use crate::soundcloud::SoundCloudClient;
 use axum::{
     extract::{ConnectInfo, Path, Query, State},
     http::{HeaderMap, StatusCode},
-    response::IntoResponse,
+    response::{Html, IntoResponse, Redirect},
     routing::{get, post},
     Json, Router,
 };
@@ -23,6 +23,10 @@ pub struct ServerState {
     pub rate_limiter: RateLimiter,
     pub http: reqwest::Client,
     pub youtube_api_key: String,
+    pub google_client_id: String,
+    pub google_client_secret: String,
+    pub public_server_url: String,
+    pub pending_google: Mutex<HashMap<String, (String, UserPublic, Instant)>>,
 }
 
 pub struct RateLimiter {
@@ -103,6 +107,18 @@ fn require_user(state: &ServerState, headers: &HeaderMap) -> Result<UserPublic, 
     })
 }
 
+#[derive(Deserialize)]
+pub struct GoogleStartQuery {
+    pub state: String,
+}
+
+#[derive(Deserialize)]
+pub struct GoogleCallbackQuery {
+    pub code: Option<String>,
+    pub state: Option<String>,
+    pub error: Option<String>,
+}
+
 pub fn build_router(state: Arc<ServerState>) -> Router {
     Router::new()
         .route("/api/v1/health", get(health))
@@ -111,6 +127,9 @@ pub fn build_router(state: Arc<ServerState>) -> Router {
         .route("/api/v1/auth/login", post(login))
         .route("/api/v1/auth/me", get(me))
         .route("/api/v1/auth/logout", post(logout))
+        .route("/api/v1/auth/google/start", get(google_start))
+        .route("/api/v1/auth/google/callback", get(google_callback))
+        .route("/api/v1/auth/google/poll", get(google_poll))
         // Cloud Sync
         .route("/api/v1/sync", get(sync_pull).post(sync_push))
         // Music Search Proxies
@@ -128,10 +147,143 @@ async fn health(State(state): State<Arc<ServerState>>) -> impl IntoResponse {
         "service": "osamusiz-server",
         "version": "1.0.0",
         "auth_enabled": true,
+        "google_auth_configured": !state.google_client_id.trim().is_empty() && !state.google_client_secret.trim().is_empty(),
         "soundcloud_configured": state.sc.is_configured(),
         "youtube_configured": !state.youtube_api_key.trim().is_empty(),
         "cache_entries": state.cache.len()
     }))
+}
+
+async fn google_start(
+    State(state): State<Arc<ServerState>>,
+    Query(q): Query<GoogleStartQuery>,
+) -> impl IntoResponse {
+    let cid = state.google_client_id.trim();
+    if cid.is_empty() || state.google_client_secret.trim().is_empty() {
+        return Html(
+            "<html><body style='background:#080808;color:#ff8080;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh'><h2>Google Sign-In is not configured on this server (missing GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET).</h2></body></html>",
+        )
+        .into_response();
+    }
+    let redirect_uri = format!(
+        "{}/api/v1/auth/google/callback",
+        state.public_server_url.trim_end_matches('/')
+    );
+    let url = format!(
+        "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&redirect_uri={}&response_type=code&scope=openid%20email%20profile&state={}&prompt=select_account",
+        url::form_urlencoded::byte_serialize(cid.as_bytes()).collect::<String>(),
+        url::form_urlencoded::byte_serialize(redirect_uri.as_bytes()).collect::<String>(),
+        url::form_urlencoded::byte_serialize(q.state.as_bytes()).collect::<String>(),
+    );
+    Redirect::temporary(&url).into_response()
+}
+
+async fn google_callback(
+    State(state): State<Arc<ServerState>>,
+    Query(q): Query<GoogleCallbackQuery>,
+) -> impl IntoResponse {
+    if let Some(err) = q.error {
+        return Html(format!(
+            "<html><body style='background:#080808;color:#ff8080;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh'><h2>Google sign-in cancelled: {}</h2></body></html>",
+            err
+        ));
+    }
+    let (Some(code), Some(st_id)) = (q.code, q.state) else {
+        return Html(
+            "<html><body style='background:#080808;color:#ff8080;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh'><h2>Invalid Google callback parameters.</h2></body></html>"
+                .to_string(),
+        );
+    };
+
+    let redirect_uri = format!(
+        "{}/api/v1/auth/google/callback",
+        state.public_server_url.trim_end_matches('/')
+    );
+
+    let token_resp = state
+        .http
+        .post("https://oauth2.googleapis.com/token")
+        .form(&[
+            ("code", code.as_str()),
+            ("client_id", state.google_client_id.trim()),
+            ("client_secret", state.google_client_secret.trim()),
+            ("redirect_uri", redirect_uri.as_str()),
+            ("grant_type", "authorization_code"),
+        ])
+        .send()
+        .await;
+
+    let access_token = match token_resp {
+        Ok(r) if r.status().is_success() => r
+            .json::<Value>()
+            .await
+            .ok()
+            .and_then(|j| j.get("access_token").and_then(|v| v.as_str()).map(|s| s.to_string())),
+        _ => None,
+    };
+
+    let Some(g_token) = access_token else {
+        return Html(
+            "<html><body style='background:#080808;color:#ff8080;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh'><h2>Failed to exchange Google OAuth code. Check Redirect URI in Google Cloud Console.</h2></body></html>"
+                .to_string(),
+        );
+    };
+
+    let info_resp = state
+        .http
+        .get("https://www.googleapis.com/oauth2/v3/userinfo")
+        .header("Authorization", format!("Bearer {}", g_token))
+        .send()
+        .await;
+
+    let info = match info_resp {
+        Ok(r) if r.status().is_success() => r.json::<Value>().await.ok(),
+        _ => None,
+    };
+
+    let Some(profile) = info else {
+        return Html(
+            "<html><body style='background:#080808;color:#ff8080;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh'><h2>Failed to fetch Google user profile.</h2></body></html>"
+                .to_string(),
+        );
+    };
+
+    let email = profile.get("email").and_then(|v| v.as_str()).unwrap_or("");
+    let name = profile.get("name").and_then(|v| v.as_str()).unwrap_or("");
+
+    match state.db.login_or_register_google(email, name) {
+        Ok((session_token, user)) => {
+            let mut guard = state.pending_google.lock();
+            let now = Instant::now();
+            guard.retain(|_, (_, _, ts)| now.duration_since(*ts) < Duration::from_secs(180));
+            guard.insert(st_id, (session_token, user.clone(), now));
+            Html(format!(
+                "<html><body style='background:#080808;color:#D8F5C4;font-family:sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;text-align:center'><h2>Welcome to OsaMusiz, {}!</h2><p style='color:#A0A0A0'>You are signed in with Google. You can close this browser tab now.</p></body></html>",
+                user.username
+            ))
+        }
+        Err(e) => Html(format!(
+            "<html><body style='background:#080808;color:#ff8080;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh'><h2>Sign-in error: {}</h2></body></html>",
+            e
+        )),
+    }
+}
+
+async fn google_poll(
+    State(state): State<Arc<ServerState>>,
+    Query(q): Query<GoogleStartQuery>,
+) -> impl IntoResponse {
+    let mut guard = state.pending_google.lock();
+    let now = Instant::now();
+    guard.retain(|_, (_, _, ts)| now.duration_since(*ts) < Duration::from_secs(180));
+    if let Some((token, user, _)) = guard.remove(&q.state) {
+        (
+            StatusCode::OK,
+            Json(json!({ "status": "ready", "token": token, "user": user })),
+        )
+    } else {
+        (StatusCode::OK, Json(json!({ "status": "pending" })))
+    }
 }
 
 async fn register(
@@ -287,7 +439,69 @@ async fn search_youtube(
 
     match state.http.get(&url).send().await {
         Ok(resp) if resp.status().is_success() => match resp.json::<Value>().await {
-            Ok(val) => {
+            Ok(mut val) => {
+                // Enrich search items with real video durations via /videos?part=contentDetails
+                let ids: Vec<String> = val
+                    .get("items")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|it| {
+                                it.get("id")
+                                    .and_then(|id| id.get("videoId"))
+                                    .and_then(|v| v.as_str())
+                                    .map(|s| s.to_string())
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+
+                if !ids.is_empty() {
+                    let dur_url = format!(
+                        "https://www.googleapis.com/youtube/v3/videos?part=contentDetails&id={}&key={}",
+                        ids.join(","),
+                        url::form_urlencoded::byte_serialize(key.as_bytes()).collect::<String>()
+                    );
+                    if let Ok(dresp) = state.http.get(&dur_url).send().await {
+                        if dresp.status().is_success() {
+                            if let Ok(djson) = dresp.json::<Value>().await {
+                                let mut dur_map: HashMap<String, Value> = HashMap::new();
+                                if let Some(darr) = djson.get("items").and_then(|v| v.as_array()) {
+                                    for dit in darr {
+                                        if let (Some(id), Some(cd)) = (
+                                            dit.get("id").and_then(|v| v.as_str()),
+                                            dit.get("contentDetails"),
+                                        ) {
+                                            dur_map.insert(id.to_string(), cd.clone());
+                                        }
+                                    }
+                                }
+                                if let Some(arr) =
+                                    val.get_mut("items").and_then(|v| v.as_array_mut())
+                                {
+                                    for it in arr.iter_mut() {
+                                        if let Some(vid) = it
+                                            .get("id")
+                                            .and_then(|id| id.get("videoId"))
+                                            .and_then(|v| v.as_str())
+                                            .map(|s| s.to_string())
+                                        {
+                                            if let Some(cd) = dur_map.get(&vid) {
+                                                if let Some(obj) = it.as_object_mut() {
+                                                    obj.insert(
+                                                        "contentDetails".to_string(),
+                                                        cd.clone(),
+                                                    );
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 state.cache.insert(cache_key, val.clone());
                 (StatusCode::OK, Json(val))
             }

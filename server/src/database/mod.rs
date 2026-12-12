@@ -189,6 +189,102 @@ impl ServerDatabase {
         ))
     }
 
+    pub fn login_or_register_google(
+        &self,
+        email: &str,
+        display_name: &str,
+    ) -> Result<(String, UserPublic), String> {
+        let email_norm = email.trim().to_lowercase();
+        if email_norm.is_empty() {
+            return Err("Google account did not provide an email address".to_string());
+        }
+
+        // 1. Check if account already exists by email
+        let existing: Option<(String, String, String, i64)> = {
+            let conn = self.conn.lock();
+            conn.query_row(
+                "SELECT id, username, email, created_at FROM users WHERE email = ?1",
+                params![email_norm],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+        };
+
+        if let Some((id, username, email, created_at)) = existing {
+            let token = self.create_session(&id)?;
+            return Ok((
+                token,
+                UserPublic {
+                    id,
+                    username,
+                    email,
+                    created_at,
+                },
+            ));
+        }
+
+        // 2. Auto-create account for new Google user
+        let base_name: String = display_name
+            .trim()
+            .chars()
+            .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-')
+            .take(20)
+            .collect();
+        let fallback_prefix = email_norm
+            .split('@')
+            .next()
+            .unwrap_or("user")
+            .chars()
+            .filter(|c| c.is_alphanumeric() || *c == '_')
+            .take(18)
+            .collect::<String>();
+        let mut candidate = if base_name.len() >= 3 {
+            base_name
+        } else if fallback_prefix.len() >= 3 {
+            fallback_prefix
+        } else {
+            "osamusiz_user".to_string()
+        };
+
+        let id = uuid::Uuid::new_v4().to_string();
+        let now = Utc::now().timestamp();
+        let mut random_pw = [0u8; 24];
+        rand::thread_rng().fill_bytes(&mut random_pw);
+        let hash = Self::hash_password(&STANDARD.encode(random_pw));
+
+        // Ensure unique username if taken
+        {
+            let conn = self.conn.lock();
+            let exists: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM users WHERE username = ?1",
+                    params![candidate],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            if exists > 0 {
+                candidate = format!("{}_{}", candidate, &id[..4]);
+            }
+            conn.execute(
+                "INSERT INTO users (id, username, email, password_hash, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![id, candidate, email_norm, hash, now],
+            )
+            .map_err(|e| format!("Failed to create Google account: {e}"))?;
+        }
+
+        let token = self.create_session(&id)?;
+        Ok((
+            token,
+            UserPublic {
+                id,
+                username: candidate,
+                email: email_norm,
+                created_at: now,
+            },
+        ))
+    }
+
     fn create_session(&self, user_id: &str) -> Result<String, String> {
         let mut token_bytes = [0u8; 32];
         rand::thread_rng().fill_bytes(&mut token_bytes);

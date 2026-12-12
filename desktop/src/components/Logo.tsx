@@ -48,7 +48,7 @@ export const Logo: React.FC<LogoProps> = ({
           src={logoWithText}
           alt="OsaMusiz"
           draggable={false}
-          className="h-9 w-auto max-w-[168px] object-contain object-left select-none mix-blend-lighten transition-opacity duration-200"
+          className="h-11 w-auto max-w-[178px] object-contain object-left select-none mix-blend-lighten scale-[1.22] origin-left transition-opacity duration-200"
         />
       )}
     </div>

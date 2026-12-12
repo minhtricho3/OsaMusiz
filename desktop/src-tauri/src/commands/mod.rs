@@ -547,6 +547,7 @@ pub async fn get_server_status(state: State<'_, Arc<AppState>>) -> Result<Server
             server_url: base,
             youtube_configured: false,
             soundcloud_configured: false,
+            google_auth_configured: false,
             user: None,
         });
     }
@@ -567,6 +568,7 @@ pub async fn get_server_status(state: State<'_, Arc<AppState>>) -> Result<Server
             server_url: base,
             youtube_configured: false,
             soundcloud_configured: false,
+            google_auth_configured: false,
             user: None,
         });
     };
@@ -577,6 +579,10 @@ pub async fn get_server_status(state: State<'_, Arc<AppState>>) -> Result<Server
         .unwrap_or(false);
     let sc_ok = h
         .get("soundcloud_configured")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let google_ok = h
+        .get("google_auth_configured")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
 
@@ -603,8 +609,70 @@ pub async fn get_server_status(state: State<'_, Arc<AppState>>) -> Result<Server
         server_url: base,
         youtube_configured: yt_ok,
         soundcloud_configured: sc_ok,
+        google_auth_configured: google_ok,
         user,
     })
+}
+
+#[tauri::command]
+pub fn server_start_google_login(
+    state: State<'_, Arc<AppState>>,
+) -> Result<(String, String), String> {
+    let base = server_base_url(&state)?;
+    let state_id = uuid::Uuid::new_v4().to_string();
+    let url = format!(
+        "{}/api/v1/auth/google/start?state={}",
+        base,
+        url::form_urlencoded::byte_serialize(state_id.as_bytes()).collect::<String>()
+    );
+    Ok((url, state_id))
+}
+
+#[tauri::command]
+pub async fn server_poll_google_login(
+    state: State<'_, Arc<AppState>>,
+    state_id: String,
+) -> Result<Option<ServerUser>, String> {
+    let base = server_base_url(&state)?;
+    let client = reqwest::Client::new();
+    let resp = client
+        .get(format!(
+            "{}/api/v1/auth/google/poll?state={}",
+            base,
+            url::form_urlencoded::byte_serialize(state_id.as_bytes()).collect::<String>()
+        ))
+        .send()
+        .await
+        .map_err(|e| format!("Failed to reach server: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Ok(None);
+    }
+    let json: Value = resp.json().await.map_err(|e| e.to_string())?;
+    if json.get("status").and_then(|v| v.as_str()) != Some("ready") {
+        return Ok(None);
+    }
+    let token = json
+        .get("token")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "Missing token".to_string())?;
+    let user: ServerUser = serde_json::from_value(
+        json.get("user")
+            .cloned()
+            .ok_or_else(|| "Missing user".to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+
+    state.db.save_oauth_token(
+        "osamusiz_server",
+        token,
+        None,
+        None,
+        Some(&user.username),
+        None,
+        "bearer",
+    )?;
+    Ok(Some(user))
 }
 
 #[tauri::command]

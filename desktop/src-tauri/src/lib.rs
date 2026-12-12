@@ -143,6 +143,8 @@ pub fn run() {
             commands::server_register,
             commands::server_login,
             commands::server_logout,
+            commands::server_start_google_login,
+            commands::server_poll_google_login,
             commands::server_sync_push,
             commands::server_sync_pull,
             commands::get_settings,

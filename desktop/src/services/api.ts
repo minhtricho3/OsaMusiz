@@ -141,6 +141,13 @@ export const api = {
   serverLogin: (identifier: string, password: string) =>
     invoke<ServerUser>("server_login", { identifier, password }),
   serverLogout: () => invoke<void>("server_logout"),
+  serverStartGoogleLogin: async (): Promise<string> => {
+    const [url, stateId] = await invoke<[string, string]>("server_start_google_login");
+    await openUrl(url);
+    return stateId;
+  },
+  serverPollGoogleLogin: (stateId: string) =>
+    invoke<ServerUser | null>("server_poll_google_login", { stateId }),
   serverSyncPush: () => invoke<number>("server_sync_push"),
   serverSyncPull: () => invoke<number>("server_sync_pull"),
   openExternalUrl: (url: string) => openUrl(url),

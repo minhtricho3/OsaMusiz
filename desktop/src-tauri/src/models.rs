@@ -324,5 +324,6 @@ pub struct ServerStatus {
     pub server_url: String,
     pub youtube_configured: bool,
     pub soundcloud_configured: bool,
+    pub google_auth_configured: bool,
     pub user: Option<ServerUser>,
 }

@@ -115,10 +115,19 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
 
   const handleCreatePlaylist = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newPlName.trim()) return;
-    await api.createPlaylist(newPlName.trim());
-    setNewPlName("");
-    showToast("Playlist created");
+    const trimmed = newPlName.trim();
+    if (!trimmed) {
+      showToast("Please enter a playlist name");
+      return;
+    }
+    try {
+      const created = await api.createPlaylist(trimmed);
+      setPlaylists((prev) => [created, ...prev]);
+      setNewPlName("");
+      showToast(`Created playlist "${created.name}"`);
+    } catch (err) {
+      showToast(String(err));
+    }
   };
 
   const handleImport = async () => {
@@ -434,8 +443,13 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                   <button
                     onClick={async (e) => {
                       e.stopPropagation();
-                      await api.deletePlaylist(pl.id);
-                      showToast(`Deleted "${pl.name}"`);
+                      try {
+                        await api.deletePlaylist(pl.id);
+                        setPlaylists((prev) => prev.filter((p) => p.id !== pl.id));
+                        showToast(`Deleted "${pl.name}"`);
+                      } catch (err) {
+                        showToast(String(err));
+                      }
                     }}
                     title="Delete playlist"
                     className="opacity-0 group-hover:opacity-100 p-1.5 rounded-lg text-[#A0A0A0] hover:text-red-400 cursor-pointer"

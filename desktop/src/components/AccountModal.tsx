@@ -30,6 +30,7 @@ export const AccountModal: React.FC = () => {
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
+  const [googlePolling, setGooglePolling] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   if (!open) return null;
@@ -92,6 +93,41 @@ export const AccountModal: React.FC = () => {
       showToast("Signed out");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleGoogleLogin = async () => {
+    setError(null);
+    setGooglePolling(true);
+    try {
+      const stateId = await api.serverStartGoogleLogin();
+      showToast("Opened Google Sign-In in your browser...");
+      const started = Date.now();
+      const poll = async () => {
+        if (Date.now() - started > 120_000) {
+          setGooglePolling(false);
+          setError("Google sign-in timed out. Please try again.");
+          return;
+        }
+        try {
+          const loggedIn = await api.serverPollGoogleLogin(stateId);
+          if (loggedIn) {
+            setGooglePolling(false);
+            await refreshServerStatus();
+            showToast(`Signed in as ${loggedIn.username}!`);
+            return;
+          }
+        } catch (err) {
+          setGooglePolling(false);
+          setError(String(err));
+          return;
+        }
+        window.setTimeout(() => void poll(), 1500);
+      };
+      window.setTimeout(() => void poll(), 1500);
+    } catch (err) {
+      setGooglePolling(false);
+      setError(String(err));
     }
   };
 
@@ -208,6 +244,31 @@ export const AccountModal: React.FC = () => {
           ) : (
             /* Login / Register Form */
             <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
+              <button
+                type="button"
+                onClick={() => void handleGoogleLogin()}
+                disabled={busy || googlePolling}
+                className="h-11 rounded-xl bg-white text-[#080808] hover:bg-white/90 active:scale-[0.99] transition-all text-[13.5px] font-semibold flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60"
+              >
+                {googlePolling ? (
+                  <>
+                    <Loader2 size={15} className="animate-spin" />
+                    Waiting for Google Sign-In...
+                  </>
+                ) : (
+                  <>
+                    <span className="font-bold text-[15px]">G</span>
+                    Continue with Google
+                  </>
+                )}
+              </button>
+
+              <div className="flex items-center gap-3 text-[11px] text-[#787878]">
+                <div className="h-px flex-1 bg-white/[0.08]" />
+                <span>or with email</span>
+                <div className="h-px flex-1 bg-white/[0.08]" />
+              </div>
+
               <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#090909] border border-white/[0.07]">
                 <button
                   type="button"

@@ -178,6 +178,7 @@ export interface ServerStatus {
   server_url: string;
   youtube_configured: boolean;
   soundcloud_configured: boolean;
+  google_auth_configured: boolean;
   user: ServerUser | null;
 }
 

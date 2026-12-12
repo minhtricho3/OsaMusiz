@@ -27,6 +27,7 @@ const ProgressBar: React.FC = () => {
   const durationMs = usePlayerStore(
     (s) => s.playback.duration_ms || s.playback.current_track?.duration_ms || 0
   );
+  const seekTo = usePlayerStore((s) => s.seekTo);
   const [draggingMs, setDraggingMs] = useState<number | null>(null);
 
   const effectiveMs = draggingMs !== null ? draggingMs : positionMs;
@@ -52,13 +53,13 @@ const ProgressBar: React.FC = () => {
           onChange={(e) => setDraggingMs(Number(e.target.value))}
           onMouseUp={() => {
             if (draggingMs !== null) {
-              void api.seek(draggingMs);
+              void seekTo(draggingMs);
               setDraggingMs(null);
             }
           }}
           onTouchEnd={() => {
             if (draggingMs !== null) {
-              void api.seek(draggingMs);
+              void seekTo(draggingMs);
               setDraggingMs(null);
             }
           }}
@@ -82,6 +83,10 @@ export const BottomPlayer: React.FC = () => {
   const rightPanel = usePlayerStore((s) => s.rightPanel);
   const toggleRightPanel = usePlayerStore((s) => s.toggleRightPanel);
   const toggleFavorite = usePlayerStore((s) => s.toggleFavorite);
+  const togglePlayPause = usePlayerStore((s) => s.togglePlayPause);
+  const setVolume = usePlayerStore((s) => s.setVolume);
+  const playNextInQueue = usePlayerStore((s) => s.playNextInQueue);
+  const playPreviousInQueue = usePlayerStore((s) => s.playPreviousInQueue);
   const [prevVolume, setPrevVolume] = useState(0.8);
 
   const isPlaying = status === "playing";
@@ -96,9 +101,9 @@ export const BottomPlayer: React.FC = () => {
   const toggleMute = () => {
     if (volume > 0.01) {
       setPrevVolume(volume);
-      void api.setVolume(0);
+      void setVolume(0);
     } else {
-      void api.setVolume(prevVolume > 0.05 ? prevVolume : 0.8);
+      void setVolume(prevVolume > 0.05 ? prevVolume : 0.8);
     }
   };
 
@@ -157,7 +162,7 @@ export const BottomPlayer: React.FC = () => {
           </button>
 
           <button
-            onClick={() => void api.previous()}
+            onClick={() => void playPreviousInQueue()}
             title="Previous"
             className="p-1.5 rounded-lg text-white/80 hover:text-white transition-colors cursor-pointer"
           >
@@ -165,7 +170,7 @@ export const BottomPlayer: React.FC = () => {
           </button>
 
           <button
-            onClick={() => void api.togglePlayPause()}
+            onClick={() => void togglePlayPause()}
             disabled={!track}
             title={isPlaying ? "Pause" : "Play"}
             className="w-9 h-9 rounded-full bg-[#D8F5C4] text-[#080808] flex items-center justify-center hover:brightness-105 active:scale-95 transition-all disabled:opacity-40 cursor-pointer shadow-[0_0_20px_rgba(216,245,196,0.22)]"
@@ -180,7 +185,7 @@ export const BottomPlayer: React.FC = () => {
           </button>
 
           <button
-            onClick={() => void api.next()}
+            onClick={() => void playNextInQueue(true)}
             title="Next"
             className="p-1.5 rounded-lg text-white/80 hover:text-white transition-colors cursor-pointer"
           >
@@ -261,7 +266,7 @@ export const BottomPlayer: React.FC = () => {
             max={1}
             step={0.01}
             value={volume}
-            onChange={(e) => void api.setVolume(Number(e.target.value))}
+            onChange={(e) => void setVolume(Number(e.target.value))}
             aria-label="Volume"
             className="osa-slider w-20"
           />
