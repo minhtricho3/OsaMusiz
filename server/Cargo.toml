@@ -1,0 +1,24 @@
+[package]
+name = "osamusiz-server"
+version = "1.0.0"
+edition = "2021"
+description = "OsaMusiz Backend API Server (SoundCloud OAuth, Search Proxy, Metadata Cache, Rate Limiting)"
+
+[dependencies]
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "signal"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", features = ["json", "rustls-tls"], default-features = false }
+tower-http = { version = "0.6", features = ["cors"] }
+parking_lot = "0.12"
+chrono = { version = "0.4", features = ["serde"] }
+dotenvy = "0.15"
+url = "2"
+
+[profile.release]
+panic = "abort"
+codegen-units = 4
+lto = false
+opt-level = "s"
+strip = true
