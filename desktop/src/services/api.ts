@@ -14,6 +14,8 @@ import type {
   RepeatMode,
   ScanResult,
   SearchResults,
+  ServerStatus,
+  ServerUser,
   SoundCloudAuthStatus,
   Track,
   WatchedFolder,
@@ -111,8 +113,11 @@ export const api = {
   // Search
   searchMusic: (query: string, limit = 20) =>
     invoke<SearchResults>("search_music", { query, limit }),
-  searchSoundCloudNext: (nextHref: string) =>
-    invoke<PaginatedTracks>("search_soundcloud_next", { nextHref }),
+  searchSoundCloudNext: (nextHref: string, query?: string) =>
+    invoke<PaginatedTracks>("search_soundcloud_next", {
+      nextHref,
+      query: query ?? null,
+    }),
   getRecentSearches: () => invoke<string[]>("get_recent_searches"),
   clearRecentSearches: () => invoke<void>("clear_recent_searches"),
 
@@ -130,6 +135,14 @@ export const api = {
   disconnectSoundCloud: () => invoke<void>("disconnect_soundcloud"),
   testServerConnection: () =>
     invoke<Record<string, unknown>>("test_server_connection"),
+  getServerStatus: () => invoke<ServerStatus>("get_server_status"),
+  serverRegister: (username: string, email: string, password: string) =>
+    invoke<ServerUser>("server_register", { username, email, password }),
+  serverLogin: (identifier: string, password: string) =>
+    invoke<ServerUser>("server_login", { identifier, password }),
+  serverLogout: () => invoke<void>("server_logout"),
+  serverSyncPush: () => invoke<number>("server_sync_push"),
+  serverSyncPull: () => invoke<number>("server_sync_pull"),
   openExternalUrl: (url: string) => openUrl(url),
 
   // Settings & Cache

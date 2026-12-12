@@ -18,6 +18,7 @@ export const SettingsPage: React.FC = () => {
   const settings = usePlayerStore((s) => s.settings);
   const updateSettings = usePlayerStore((s) => s.updateSettings);
   const showToast = usePlayerStore((s) => s.showToast);
+  const refreshServerStatus = usePlayerStore((s) => s.refreshServerStatus);
 
   const [folders, setFolders] = useState<WatchedFolder[]>([]);
   const [devices, setDevices] = useState<AudioDeviceInfo[]>([]);
@@ -58,6 +59,7 @@ export const SettingsPage: React.FC = () => {
       const res = await api.testServerConnection();
       setServerOk(true);
       setServerTestMsg(`Connected · status: ${String(res.status ?? "ok")}`);
+      await refreshServerStatus();
     } catch (err) {
       setServerOk(false);
       setServerTestMsg(String(err));
@@ -275,6 +277,30 @@ export const SettingsPage: React.FC = () => {
             Clear Cache
           </button>
         </div>
+      </section>
+
+      {/* YOUTUBE MUSIC */}
+      <section className="rounded-2xl bg-[#111111] border border-white/[0.08] p-6 flex flex-col gap-4">
+        <h2 className="text-[13px] font-bold uppercase tracking-wider text-[#D8F5C4] flex items-center gap-2">
+          <Cloud size={14} /> YouTube Music (Official Data API v3 · Free)
+        </h2>
+
+        <p className="text-[12.5px] text-[#A0A0A0]">
+          Get a free YouTube Data API v3 key from Google Cloud Console (10,000 free units/day, no paid plan needed), or configure YOUTUBE_API_KEY on your Pterodactyl Backend Server.
+        </p>
+
+        <label className="flex flex-col gap-1.5 text-[13px]">
+          <span className="text-[#A0A0A0]">YouTube Data API v3 Key</span>
+          <input
+            type="password"
+            value={settings.youtube_api_key ?? ""}
+            onChange={(e) =>
+              void updateSettings({ youtube_api_key: e.target.value })
+            }
+            placeholder="AIzaSy..."
+            className="h-10 px-3.5 rounded-xl bg-[#090909] border border-white/[0.1] text-white focus:border-[#D8F5C4]/50 focus:outline-none"
+          />
+        </label>
       </section>
 
       {/* SOUNDCLOUD */}

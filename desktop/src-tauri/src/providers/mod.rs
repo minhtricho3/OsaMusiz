@@ -1,6 +1,7 @@
 pub mod local;
 pub mod lyrics;
 pub mod soundcloud;
+pub mod youtube;
 
 use crate::models::{Album, Artist, PaginatedTracks, PlaybackSource, Playlist, Track};
 use std::future::Future;

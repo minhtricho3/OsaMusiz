@@ -8,6 +8,8 @@ import {
   Loader2,
   Clock,
   Disc3,
+  WifiOff,
+  CheckCircle2,
 } from "lucide-react";
 import { Artwork } from "@/components/Artwork";
 import { TrackMenu } from "@/components/TrackMenu";
@@ -24,6 +26,8 @@ export const SearchPage: React.FC = () => {
   const reqIdRef = useRef(0);
   const playTrack = usePlayerStore((s) => s.playTrack);
   const showToast = usePlayerStore((s) => s.showToast);
+  const serverStatus = usePlayerStore((s) => s.serverStatus);
+  const setRoute = usePlayerStore((s) => s.setRoute);
 
   useEffect(() => {
     void api.getRecentSearches().then(setRecentSearches);
@@ -66,7 +70,7 @@ export const SearchPage: React.FC = () => {
     if (!nextHref || loadingMore) return;
     setLoadingMore(true);
     try {
-      const next = await api.searchSoundCloudNext(nextHref);
+      const next = await api.searchSoundCloudNext(nextHref, query.trim());
       setResults((prev) =>
         prev
           ? {
@@ -112,7 +116,27 @@ export const SearchPage: React.FC = () => {
     <div className="flex flex-col gap-6 pb-10">
       {/* Search Bar */}
       <div className="flex flex-col gap-3">
-        <h1 className="text-[26px] font-bold text-white tracking-tight">Search</h1>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-[26px] font-bold text-white tracking-tight">Search</h1>
+          <button
+            onClick={() => setRoute("settings")}
+            className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-[12px] font-medium border cursor-pointer transition-colors ${
+              serverStatus?.online
+                ? "bg-[#D8F5C4]/10 border-[#D8F5C4]/25 text-[#D8F5C4]"
+                : "bg-red-500/10 border-red-500/20 text-red-300 hover:bg-red-500/15"
+            }`}
+          >
+            {serverStatus?.online ? (
+              <>
+                <CheckCircle2 size={13} /> Server Connected (Online Search Ready)
+              </>
+            ) : (
+              <>
+                <WifiOff size={13} /> Server Offline (Local Search Only — Configure Server)
+              </>
+            )}
+          </button>
+        </div>
         <div className="relative max-w-2xl">
           <Search
             size={18}
@@ -122,7 +146,7 @@ export const SearchPage: React.FC = () => {
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search tracks, artists, playlists across Local & SoundCloud..."
+            placeholder="Search tracks, artists, playlists across Local, YouTube Music & SoundCloud..."
             autoFocus
             className="w-full h-12 pl-11 pr-10 rounded-2xl bg-[#111111] border border-white/[0.1] focus:border-[#D8F5C4]/50 focus:outline-none text-[14px] text-white placeholder:text-[#707070] transition-colors"
           />
@@ -214,7 +238,11 @@ export const SearchPage: React.FC = () => {
                     </div>
 
                     <span className="px-2 py-0.5 rounded-md text-[10.5px] uppercase tracking-wider bg-white/[0.06] text-white/70">
-                      {track.source_type === "soundcloud" ? "SoundCloud" : "Local"}
+                      {track.source_type === "youtube"
+                        ? "YouTube Music"
+                        : track.source_type === "soundcloud"
+                        ? "SoundCloud"
+                        : "Local"}
                     </span>
 
                     {renderAvailability(track)}

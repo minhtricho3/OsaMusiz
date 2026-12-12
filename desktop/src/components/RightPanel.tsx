@@ -150,7 +150,7 @@ export const RightPanel: React.FC = () => {
   };
 
   return (
-    <aside className="w-[320px] h-full bg-[#0C0C0C] border-l border-white/[0.08] flex flex-col shrink-0 select-none">
+    <aside className="osa-panel-enter w-[320px] h-full bg-[#0C0C0C] border-l border-white/[0.08] flex flex-col shrink-0 select-none">
       {/* Header */}
       <div className="h-14 px-4 border-b border-white/[0.08] flex items-center justify-between">
         <h3 className="text-[14px] font-semibold text-white">

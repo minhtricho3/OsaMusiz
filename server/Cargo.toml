@@ -2,7 +2,7 @@
 name = "osamusiz-server"
 version = "1.0.0"
 edition = "2021"
-description = "OsaMusiz Backend API Server (SoundCloud OAuth, Search Proxy, Metadata Cache, Rate Limiting)"
+description = "OsaMusiz Backend API Server (Accounts, Cloud Sync, YouTube & SoundCloud Proxy, Cache, Rate Limiting)"
 
 [dependencies]
 axum = "0.8"
@@ -15,6 +15,13 @@ parking_lot = "0.12"
 chrono = { version = "0.4", features = ["serde"] }
 dotenvy = "0.15"
 url = "2"
+rusqlite = { version = "0.32", features = ["bundled"] }
+sha2 = "0.10"
+hmac = "0.12"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+rand = "0.8"
+base64 = "0.22"
+uuid = { version = "1", features = ["v4"] }
 
 [profile.release]
 panic = "abort"

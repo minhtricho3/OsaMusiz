@@ -10,6 +10,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   FolderPlus,
+  User,
 } from "lucide-react";
 import { Logo } from "@/components/Logo";
 import { usePlayerStore } from "@/stores/usePlayerStore";
@@ -38,6 +39,8 @@ export const Sidebar: React.FC = () => {
   const collapsed = usePlayerStore((s) => s.settings?.sidebar_collapsed ?? false);
   const updateSettings = usePlayerStore((s) => s.updateSettings);
   const showToast = usePlayerStore((s) => s.showToast);
+  const serverStatus = usePlayerStore((s) => s.serverStatus);
+  const setAccountModalOpen = usePlayerStore((s) => s.setAccountModalOpen);
 
   const toggleCollapse = () => {
     void updateSettings({ sidebar_collapsed: !collapsed });
@@ -119,8 +122,39 @@ export const Sidebar: React.FC = () => {
         </nav>
       </div>
 
-      {/* Bottom Actions */}
+      {/* Bottom Actions: Account + Server Status + Import */}
       <div className="p-3 border-t border-white/[0.06] flex flex-col gap-2">
+        <button
+          onClick={() => setAccountModalOpen(true)}
+          title={
+            serverStatus?.user
+              ? `${serverStatus.user.username} (Cloud Sync)`
+              : "Sign In / OsaMusiz Server"
+          }
+          className={`flex items-center gap-2.5 rounded-xl px-3 py-2 text-[12.5px] font-medium bg-[#121212] hover:bg-white/[0.08] text-white border border-white/[0.07] transition-all cursor-pointer ${
+            collapsed ? "justify-center px-0" : ""
+          }`}
+        >
+          <div className="relative shrink-0">
+            <User size={16} className="text-[#D8F5C4]" />
+            <span
+              className={`absolute -right-0.5 -bottom-0.5 w-2 h-2 rounded-full border border-[#090909] ${
+                serverStatus?.online ? "bg-[#D8F5C4]" : "bg-red-400"
+              }`}
+            />
+          </div>
+          {!collapsed && (
+            <div className="min-w-0 text-left flex-1">
+              <div className="truncate font-semibold leading-tight">
+                {serverStatus?.user ? serverStatus.user.username : "Sign In"}
+              </div>
+              <div className="text-[10.5px] text-[#A0A0A0] truncate">
+                {serverStatus?.online ? "Server Online" : "Local Mode"}
+              </div>
+            </div>
+          )}
+        </button>
+
         <button
           onClick={handleImport}
           title="Import Local Music Folder"

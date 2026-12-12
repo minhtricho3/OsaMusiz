@@ -129,7 +129,7 @@ export const HomePage: React.FC = () => {
           </div>
         </div>
 
-        {/* Decorative Waveform on Right */}
+        {/* Decorative Waveform on Right (smooth GPU breathing animation) */}
         <div
           className="relative z-10 hidden md:flex items-center gap-[5px] h-[116px] pr-2"
           aria-hidden="true"
@@ -137,9 +137,10 @@ export const HomePage: React.FC = () => {
           {WAVE_BARS.map((h, i) => (
             <div
               key={i}
-              className="w-[5px] rounded-full transition-all duration-300"
+              className="osa-wave-bar w-[5px] rounded-full"
               style={{
                 height: `${h}%`,
+                animationDelay: `${(i * 90) % 1800}ms`,
                 background:
                   i % 4 === 0
                     ? "linear-gradient(180deg, #D8F5C4 0%, rgba(216,245,196,0.2) 100%)"
@@ -281,7 +282,7 @@ export const HomePage: React.FC = () => {
               <div
                 key={track.id}
                 onClick={() => void playTrack(track, data.jump_back_in)}
-                className="group p-3 rounded-2xl bg-[#111111] border border-white/[0.06] hover:bg-[#171717] hover:border-white/[0.11] transition-all cursor-pointer flex flex-col gap-2.5"
+                className="osa-card group p-3 rounded-2xl bg-[#111111] border border-white/[0.06] hover:bg-[#171717] hover:border-white/[0.11] cursor-pointer flex flex-col gap-2.5"
               >
                 <div className="relative aspect-square w-full overflow-hidden rounded-xl">
                   <Artwork

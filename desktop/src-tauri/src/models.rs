@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 pub enum SourceType {
     Local,
     SoundCloud,
+    YouTube,
 }
 
 impl SourceType {
@@ -12,12 +13,14 @@ impl SourceType {
         match self {
             SourceType::Local => "local",
             SourceType::SoundCloud => "soundcloud",
+            SourceType::YouTube => "youtube",
         }
     }
 
     pub fn from_str(s: &str) -> Self {
         match s.to_lowercase().as_str() {
             "soundcloud" => SourceType::SoundCloud,
+            "youtube" => SourceType::YouTube,
             _ => SourceType::Local,
         }
     }
@@ -241,6 +244,8 @@ pub struct AppSettings {
     pub server_url: String,
     pub enable_online_music: bool,
     pub soundcloud_client_id: String,
+    #[serde(default)]
+    pub youtube_api_key: String,
     pub hardware_acceleration: bool,
     pub artwork_cache_limit_mb: u64,
     pub visualizer_enabled: bool,
@@ -267,6 +272,7 @@ impl Default for AppSettings {
             server_url: "http://127.0.0.1:8787".to_string(),
             enable_online_music: true,
             soundcloud_client_id: String::new(),
+            youtube_api_key: String::new(),
             hardware_acceleration: true,
             artwork_cache_limit_mb: 128,
             visualizer_enabled: false,
@@ -302,4 +308,21 @@ pub struct ScanResult {
     pub updated: u64,
     pub removed: u64,
     pub total_in_library: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ServerUser {
+    pub id: String,
+    pub username: String,
+    pub email: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ServerStatus {
+    pub online: bool,
+    pub server_url: String,
+    pub youtube_configured: bool,
+    pub soundcloud_configured: bool,
+    pub user: Option<ServerUser>,
 }

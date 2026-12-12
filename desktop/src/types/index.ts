@@ -1,4 +1,4 @@
-export type SourceType = "local" | "soundcloud";
+export type SourceType = "local" | "soundcloud" | "youtube";
 export type TrackAvailability = "PLAYABLE" | "PREVIEW" | "BLOCKED";
 export type RepeatMode = "off" | "one" | "all";
 export type PlaybackStatus =
@@ -133,6 +133,7 @@ export interface AppSettings {
   server_url: string;
   enable_online_music: boolean;
   soundcloud_client_id: string;
+  youtube_api_key: string;
   hardware_acceleration: boolean;
   artwork_cache_limit_mb: number;
   visualizer_enabled: boolean;
@@ -163,6 +164,21 @@ export interface ScanResult {
   updated: number;
   removed: number;
   total_in_library: number;
+}
+
+export interface ServerUser {
+  id: string;
+  username: string;
+  email: string;
+  created_at: number;
+}
+
+export interface ServerStatus {
+  online: boolean;
+  server_url: string;
+  youtube_configured: boolean;
+  soundcloud_configured: boolean;
+  user: ServerUser | null;
 }
 
 export type NavRoute =

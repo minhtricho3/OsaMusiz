@@ -10,6 +10,7 @@ use crate::commands::AppState;
 use crate::database::Database;
 use crate::providers::local::LocalMusicProvider;
 use crate::providers::soundcloud::SoundCloudProvider;
+use crate::providers::youtube::YouTubeMusicProvider;
 use std::sync::Arc;
 use tauri::{Manager, WindowEvent};
 
@@ -19,6 +20,7 @@ pub fn run() {
     let audio = AudioEngine::new();
     let local_provider = LocalMusicProvider::new(Arc::clone(&db));
     let soundcloud_provider = SoundCloudProvider::new(Arc::clone(&db));
+    let youtube_provider = YouTubeMusicProvider::new(Arc::clone(&db));
 
     // Apply persisted audio settings on startup
     let settings = db.get_settings();
@@ -35,6 +37,7 @@ pub fn run() {
         audio: Arc::clone(&audio),
         local_provider: Arc::clone(&local_provider),
         soundcloud_provider: Arc::clone(&soundcloud_provider),
+        youtube_provider: Arc::clone(&youtube_provider),
     });
 
     // Auto-advance to next track when current track finishes
@@ -136,6 +139,12 @@ pub fn run() {
             commands::start_soundcloud_login,
             commands::disconnect_soundcloud,
             commands::test_server_connection,
+            commands::get_server_status,
+            commands::server_register,
+            commands::server_login,
+            commands::server_logout,
+            commands::server_sync_push,
+            commands::server_sync_pull,
             commands::get_settings,
             commands::save_settings,
             commands::clear_artwork_cache,

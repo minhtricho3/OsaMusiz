@@ -5,6 +5,7 @@ import type {
   AppSettings,
   NavRoute,
   PlaybackStateSnapshot,
+  ServerStatus,
   Track,
 } from "@/types";
 
@@ -19,15 +20,21 @@ interface PlayerStore {
   settings: AppSettings | null;
   libraryRevision: number;
   toast: string | null;
+  activeYouTubeTrack: Track | null;
+  serverStatus: ServerStatus | null;
+  accountModalOpen: boolean;
 
   initListeners: () => Promise<() => void>;
   setRoute: (route: NavRoute, playlistId?: string | null) => void;
   setRightPanel: (panel: "none" | "queue" | "lyrics" | "eq") => void;
   toggleRightPanel: (panel: "queue" | "lyrics" | "eq") => void;
   setFullscreenLyrics: (open: boolean) => void;
+  setAccountModalOpen: (open: boolean) => void;
+  refreshServerStatus: () => Promise<void>;
   loadSettings: () => Promise<void>;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   playTrack: (track: Track, queue?: Track[]) => Promise<void>;
+  clearYouTubeTrack: () => void;
   toggleFavorite: (track: Track) => Promise<void>;
   showToast: (msg: string) => void;
   bumpLibrary: () => void;
@@ -64,14 +71,23 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   settings: null,
   libraryRevision: 0,
   toast: null,
+  activeYouTubeTrack: null,
+  serverStatus: null,
+  accountModalOpen: false,
 
   initListeners: async () => {
     try {
-      const [snap, settings] = await Promise.all([
+      const [snap, settings, srv] = await Promise.all([
         api.getPlaybackState(),
         api.getSettings(),
+        api.getServerStatus(),
       ]);
-      set({ playback: snap, positionMs: snap.current_position_ms, settings });
+      set({
+        playback: snap,
+        positionMs: snap.current_position_ms,
+        settings,
+        serverStatus: srv,
+      });
     } catch {
       // Ignore if running outside Tauri during static preview
     }
@@ -115,6 +131,25 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
 
   setFullscreenLyrics: (fullscreenLyrics) => set({ fullscreenLyrics }),
 
+  setAccountModalOpen: (accountModalOpen) => set({ accountModalOpen }),
+
+  refreshServerStatus: async () => {
+    try {
+      const serverStatus = await api.getServerStatus();
+      set({ serverStatus });
+    } catch {
+      set({
+        serverStatus: {
+          online: false,
+          server_url: "",
+          youtube_configured: false,
+          soundcloud_configured: false,
+          user: null,
+        },
+      });
+    }
+  },
+
   loadSettings: async () => {
     const settings = await api.getSettings();
     set({ settings });
@@ -129,9 +164,20 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
 
   playTrack: async (track, queue) => {
     if (track.availability === "BLOCKED") {
-      get().showToast("This track is unavailable for streaming on SoundCloud.");
+      get().showToast("This track is unavailable for streaming.");
       return;
     }
+    if (track.source_type === "youtube") {
+      void api.stop();
+      set({ activeYouTubeTrack: track });
+      try {
+        await api.playTrack(track, queue);
+      } catch {
+        // Expected YOUTUBE_EMBED signal from Rust backend
+      }
+      return;
+    }
+    set({ activeYouTubeTrack: null });
     try {
       await api.playTrack(track, queue);
     } catch (err) {
@@ -143,6 +189,8 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
       }
     }
   },
+
+  clearYouTubeTrack: () => set({ activeYouTubeTrack: null }),
 
   toggleFavorite: async (track) => {
     try {

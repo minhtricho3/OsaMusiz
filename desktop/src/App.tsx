@@ -3,6 +3,8 @@ import { Sidebar } from "@/components/Sidebar";
 import { BottomPlayer } from "@/components/BottomPlayer";
 import { RightPanel } from "@/components/RightPanel";
 import { FullscreenLyrics } from "@/components/FullscreenLyrics";
+import { YouTubeEmbedPlayer } from "@/components/YouTubeEmbedPlayer";
+import { AccountModal } from "@/components/AccountModal";
 import { HomePage } from "@/pages/HomePage";
 import { SearchPage } from "@/pages/SearchPage";
 import { LibraryPage } from "@/pages/LibraryPage";
@@ -46,16 +48,20 @@ export const App: React.FC = () => {
       <div className="flex-1 flex min-h-0 overflow-hidden">
         <Sidebar />
         <main className="flex-1 min-w-0 overflow-y-auto px-7 pt-6">
-          {renderPage()}
+          <div key={route} className="osa-page-enter">
+            {renderPage()}
+          </div>
         </main>
         <RightPanel />
       </div>
 
       <BottomPlayer />
       <FullscreenLyrics />
+      <YouTubeEmbedPlayer />
+      <AccountModal />
 
       {toast && (
-        <div className="fixed bottom-24 right-6 z-50 px-4 py-2.5 rounded-xl bg-[#181818] border border-[#D8F5C4]/30 text-[13px] text-white shadow-2xl">
+        <div className="osa-toast-in fixed bottom-24 right-6 z-50 px-4 py-2.5 rounded-xl bg-[#181818] border border-[#D8F5C4]/30 text-[13px] text-white shadow-2xl">
           {toast}
         </div>
       )}

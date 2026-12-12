@@ -3,11 +3,12 @@ use crate::database::Database;
 use crate::models::{
     Album, AppSettings, Artist, AudioDeviceInfo, HomeData, LyricsData, PaginatedTracks,
     PlaybackSource, PlaybackStateSnapshot, Playlist, RepeatMode, ScanResult, SearchResults,
-    SoundCloudAuthStatus, SourceType, Track, WatchedFolder,
+    ServerStatus, ServerUser, SoundCloudAuthStatus, SourceType, Track, WatchedFolder,
 };
 use crate::providers::local::LocalMusicProvider;
 use crate::providers::lyrics::load_track_lyrics;
 use crate::providers::soundcloud::SoundCloudProvider;
+use crate::providers::youtube::YouTubeMusicProvider;
 use crate::providers::MusicProvider;
 use crate::windows;
 use serde_json::Value;
@@ -19,13 +20,21 @@ pub struct AppState {
     pub audio: Arc<AudioEngine>,
     pub local_provider: Arc<LocalMusicProvider>,
     pub soundcloud_provider: Arc<SoundCloudProvider>,
+    pub youtube_provider: Arc<YouTubeMusicProvider>,
 }
 
 impl AppState {
     pub async fn resolve_and_play(&self, track: Track, start_ms: u64) -> Result<(), String> {
+        if track.source_type == SourceType::YouTube {
+            // Stop local audio engine so official YouTube IFrame Player plays cleanly without duplicate audio
+            self.audio.stop();
+            let _ = self.db.record_play(&track);
+            return Err(format!("YOUTUBE_EMBED:{}", track.source_id));
+        }
         let source = match track.source_type {
             SourceType::Local => self.local_provider.get_playback_source(&track).await?,
             SourceType::SoundCloud => self.soundcloud_provider.get_playback_source(&track).await?,
+            SourceType::YouTube => unreachable!(),
         };
         if let PlaybackSource::WidgetOnly { ref permalink_url } = source {
             self.audio.set_error(format!(
@@ -400,20 +409,37 @@ pub async fn search_music(
     let _ = state.db.add_recent_search(&q);
     let lim = limit.unwrap_or(20);
 
-    let (local_tracks, local_artists, local_playlists, sc_tracks, sc_artists, sc_playlists) = tokio::join!(
+    let (
+        local_tracks,
+        local_artists,
+        local_playlists,
+        sc_tracks,
+        sc_artists,
+        sc_playlists,
+        yt_tracks,
+    ) = tokio::join!(
         state.local_provider.search_tracks(&q, lim, None),
         state.local_provider.search_artists(&q, 10),
         state.local_provider.search_playlists(&q, 10),
         state.soundcloud_provider.search_tracks(&q, lim, None),
         state.soundcloud_provider.search_artists(&q, 10),
         state.soundcloud_provider.search_playlists(&q, 10),
+        state.youtube_provider.search_tracks(&q, lim, None),
     );
 
     let mut tracks = local_tracks.map(|p| p.items).unwrap_or_default();
     let mut next_href = None;
+    if let Ok(yt) = yt_tracks {
+        tracks.extend(yt.items);
+        if yt.next_href.is_some() {
+            next_href = yt.next_href;
+        }
+    }
     if let Ok(sc) = sc_tracks {
         tracks.extend(sc.items);
-        next_href = sc.next_href;
+        if next_href.is_none() {
+            next_href = sc.next_href;
+        }
     }
 
     let mut artists = local_artists.unwrap_or_default();
@@ -441,7 +467,14 @@ pub async fn search_music(
 pub async fn search_soundcloud_next(
     state: State<'_, Arc<AppState>>,
     next_href: String,
+    query: Option<String>,
 ) -> Result<PaginatedTracks, String> {
+    if next_href.starts_with("yt_page:") {
+        return state
+            .youtube_provider
+            .search_tracks(query.as_deref().unwrap_or(""), 20, Some(&next_href))
+            .await;
+    }
     state
         .soundcloud_provider
         .search_tracks("", 20, Some(&next_href))
@@ -488,6 +521,317 @@ pub fn disconnect_soundcloud(state: State<'_, Arc<AppState>>) -> Result<(), Stri
 #[tauri::command]
 pub async fn test_server_connection(state: State<'_, Arc<AppState>>) -> Result<Value, String> {
     state.soundcloud_provider.test_server_connection().await
+}
+
+// --- OsaMusiz Server Auth & Cloud Sync ---
+
+fn server_base_url(state: &AppState) -> Result<String, String> {
+    let settings = state.db.get_settings();
+    if !settings.enable_online_music {
+        return Err("Online mode is disabled in Settings".to_string());
+    }
+    let url = settings.server_url.trim().trim_end_matches('/').to_string();
+    if url.is_empty() {
+        return Err("Please set OsaMusiz Server URL in Settings".to_string());
+    }
+    Ok(url)
+}
+
+#[tauri::command]
+pub async fn get_server_status(state: State<'_, Arc<AppState>>) -> ServerStatus {
+    let settings = state.db.get_settings();
+    let base = settings.server_url.trim().trim_end_matches('/').to_string();
+    if !settings.enable_online_music || base.is_empty() {
+        return ServerStatus {
+            online: false,
+            server_url: base,
+            youtube_configured: false,
+            soundcloud_configured: false,
+            user: None,
+        };
+    }
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(5))
+        .build()
+        .unwrap_or_default();
+
+    let health = match client.get(format!("{}/api/v1/health", base)).send().await {
+        Ok(r) if r.status().is_success() => r.json::<Value>().await.ok(),
+        _ => None,
+    };
+
+    let Some(h) = health else {
+        return ServerStatus {
+            online: false,
+            server_url: base,
+            youtube_configured: false,
+            soundcloud_configured: false,
+            user: None,
+        };
+    };
+
+    let yt_ok = h
+        .get("youtube_configured")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let sc_ok = h
+        .get("soundcloud_configured")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let mut user = None;
+    if let Ok(Some((token, _, _, _, _, _))) = state.db.get_oauth_token("osamusiz_server") {
+        if let Ok(resp) = client
+            .get(format!("{}/api/v1/auth/me", base))
+            .header("Authorization", format!("Bearer {}", token))
+            .send()
+            .await
+        {
+            if resp.status().is_success() {
+                if let Ok(json) = resp.json::<Value>().await {
+                    if let Some(u) = json.get("user") {
+                        user = serde_json::from_value::<ServerUser>(u.clone()).ok();
+                    }
+                }
+            }
+        }
+    }
+
+    ServerStatus {
+        online: true,
+        server_url: base,
+        youtube_configured: yt_ok,
+        soundcloud_configured: sc_ok,
+        user,
+    }
+}
+
+#[tauri::command]
+pub async fn server_register(
+    state: State<'_, Arc<AppState>>,
+    username: String,
+    email: String,
+    password: String,
+) -> Result<ServerUser, String> {
+    let base = server_base_url(&state)?;
+    let client = reqwest::Client::new();
+    let resp = client
+        .post(format!("{}/api/v1/auth/register", base))
+        .json(&serde_json::json!({
+            "username": username,
+            "email": email,
+            "password": password
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("Cannot reach OsaMusiz Server: {e}"))?;
+
+    let status = resp.status();
+    let json: Value = resp.json().await.map_err(|e| e.to_string())?;
+    if !status.is_success() {
+        return Err(json
+            .get("error")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Registration failed")
+            .to_string());
+    }
+
+    let token = json
+        .get("token")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "Missing session token".to_string())?;
+    let user: ServerUser = serde_json::from_value(
+        json.get("user")
+            .cloned()
+            .ok_or_else(|| "Missing user object".to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+
+    state.db.save_oauth_token(
+        "osamusiz_server",
+        token,
+        None,
+        None,
+        Some(&user.username),
+        None,
+        "bearer",
+    )?;
+    Ok(user)
+}
+
+#[tauri::command]
+pub async fn server_login(
+    state: State<'_, Arc<AppState>>,
+    identifier: String,
+    password: String,
+) -> Result<ServerUser, String> {
+    let base = server_base_url(&state)?;
+    let client = reqwest::Client::new();
+    let resp = client
+        .post(format!("{}/api/v1/auth/login", base))
+        .json(&serde_json::json!({
+            "identifier": identifier,
+            "password": password
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("Cannot reach OsaMusiz Server: {e}"))?;
+
+    let status = resp.status();
+    let json: Value = resp.json().await.map_err(|e| e.to_string())?;
+    if !status.is_success() {
+        return Err(json
+            .get("error")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Login failed")
+            .to_string());
+    }
+
+    let token = json
+        .get("token")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "Missing session token".to_string())?;
+    let user: ServerUser = serde_json::from_value(
+        json.get("user")
+            .cloned()
+            .ok_or_else(|| "Missing user object".to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+
+    state.db.save_oauth_token(
+        "osamusiz_server",
+        token,
+        None,
+        None,
+        Some(&user.username),
+        None,
+        "bearer",
+    )?;
+    Ok(user)
+}
+
+#[tauri::command]
+pub async fn server_logout(state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    if let (Ok(base), Ok(Some((token, _, _, _, _, _)))) = (
+        server_base_url(&state),
+        state.db.get_oauth_token("osamusiz_server"),
+    ) {
+        let client = reqwest::Client::new();
+        let _ = client
+            .post(format!("{}/api/v1/auth/logout", base))
+            .header("Authorization", format!("Bearer {}", token))
+            .send()
+            .await;
+    }
+    state.db.delete_oauth_token("osamusiz_server")
+}
+
+#[tauri::command]
+pub async fn server_sync_push(state: State<'_, Arc<AppState>>) -> Result<i64, String> {
+    let base = server_base_url(&state)?;
+    let token = state
+        .db
+        .get_oauth_token("osamusiz_server")?
+        .map(|t| t.0)
+        .ok_or_else(|| "Please sign in to your OsaMusiz account first".to_string())?;
+
+    let favorites = state.db.get_favorites()?;
+    let playlists = state.db.get_playlists()?;
+    let mut pl_payload = Vec::new();
+    for pl in playlists {
+        let tracks = state.db.get_playlist_tracks(&pl.id).unwrap_or_default();
+        pl_payload.push(serde_json::json!({
+            "name": pl.name,
+            "description": pl.description,
+            "tracks": tracks
+        }));
+    }
+
+    let client = reqwest::Client::new();
+    let resp = client
+        .post(format!("{}/api/v1/sync", base))
+        .header("Authorization", format!("Bearer {}", token))
+        .json(&serde_json::json!({
+            "favorites": favorites,
+            "playlists": pl_payload
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("Sync upload failed: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("Server rejected sync ({})", resp.status()));
+    }
+    let json: Value = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(json.get("updated_at").and_then(|v| v.as_i64()).unwrap_or(0))
+}
+
+#[tauri::command]
+pub async fn server_sync_pull(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<u64, String> {
+    let base = server_base_url(&state)?;
+    let token = state
+        .db
+        .get_oauth_token("osamusiz_server")?
+        .map(|t| t.0)
+        .ok_or_else(|| "Please sign in to your OsaMusiz account first".to_string())?;
+
+    let client = reqwest::Client::new();
+    let resp = client
+        .get(format!("{}/api/v1/sync", base))
+        .header("Authorization", format!("Bearer {}", token))
+        .send()
+        .await
+        .map_err(|e| format!("Sync download failed: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("Server rejected sync pull ({})", resp.status()));
+    }
+    let json: Value = resp.json().await.map_err(|e| e.to_string())?;
+    let mut synced_count = 0u64;
+
+    if let Some(favs) = json.get("favorites").and_then(|v| v.as_array()) {
+        for f in favs {
+            if let Ok(mut track) = serde_json::from_value::<Track>(f.clone()) {
+                track.is_favorite = true;
+                let _ = state.db.upsert_track(&track);
+                synced_count += 1;
+            }
+        }
+    }
+
+    if let Some(pls) = json.get("playlists").and_then(|v| v.as_array()) {
+        let existing_pls = state.db.get_playlists().unwrap_or_default();
+        for p in pls {
+            if let Some(name) = p.get("name").and_then(|v| v.as_str()) {
+                let target_pl = if let Some(found) = existing_pls.iter().find(|ep| ep.name == name) {
+                    found.clone()
+                } else {
+                    match state.db.create_playlist(
+                        name,
+                        p.get("description").and_then(|v| v.as_str()).map(|s| s.to_string()),
+                    ) {
+                        Ok(created) => created,
+                        Err(_) => continue,
+                    }
+                };
+                if let Some(tracks) = p.get("tracks").and_then(|v| v.as_array()) {
+                    for t in tracks {
+                        if let Ok(track) = serde_json::from_value::<Track>(t.clone()) {
+                            let _ = state.db.add_track_to_playlist(&target_pl.id, &track);
+                            synced_count += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let _ = app.emit("library-updated", ());
+    Ok(synced_count)
 }
 
 // --- Settings & Cache ---
