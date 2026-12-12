@@ -1,5 +1,6 @@
 use crate::cache::MetadataCache;
-use crate::database::{ServerDatabase, UserPublic};
+use crate::database::{LoginError, ServerDatabase, UserPublic};
+use crate::mail::SmtpMailer;
 use crate::soundcloud::SoundCloudClient;
 use axum::{
     extract::{ConnectInfo, Path, Query, State},
@@ -20,6 +21,7 @@ pub struct ServerState {
     pub sc: Arc<SoundCloudClient>,
     pub cache: Arc<MetadataCache>,
     pub db: Arc<ServerDatabase>,
+    pub mailer: SmtpMailer,
     pub rate_limiter: RateLimiter,
     pub http: reqwest::Client,
     pub youtube_api_key: String,
@@ -75,6 +77,29 @@ pub struct RegisterRequest {
 pub struct LoginRequest {
     pub identifier: String,
     pub password: String,
+    pub totp_code: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct ChangeUsernameRequest {
+    pub new_username: String,
+}
+
+#[derive(Deserialize)]
+pub struct ChangePasswordRequest {
+    pub current_password: String,
+    pub new_password: String,
+}
+
+#[derive(Deserialize)]
+pub struct RequestEmailChange {
+    pub new_email: String,
+    pub password: String,
+}
+
+#[derive(Deserialize)]
+pub struct CodeRequest {
+    pub code: String,
 }
 
 #[derive(Deserialize)]
@@ -130,6 +155,14 @@ pub fn build_router(state: Arc<ServerState>) -> Router {
         .route("/api/v1/auth/google/start", get(google_start))
         .route("/api/v1/auth/google/callback", get(google_callback))
         .route("/api/v1/auth/google/poll", get(google_poll))
+        // Account Management (Profile, Password, SMTP Email Change, 2FA)
+        .route("/api/v1/account/username", post(change_username))
+        .route("/api/v1/account/password", post(change_password))
+        .route("/api/v1/account/email/request", post(request_email_change))
+        .route("/api/v1/account/email/confirm", post(confirm_email_change))
+        .route("/api/v1/account/2fa/setup", post(setup_2fa))
+        .route("/api/v1/account/2fa/enable", post(enable_2fa))
+        .route("/api/v1/account/2fa/disable", post(disable_2fa))
         // Cloud Sync
         .route("/api/v1/sync", get(sync_pull).post(sync_push))
         // Music Search Proxies
@@ -148,6 +181,7 @@ async fn health(State(state): State<Arc<ServerState>>) -> impl IntoResponse {
         "version": "1.0.0",
         "auth_enabled": true,
         "google_auth_configured": !state.google_client_id.trim().is_empty() && !state.google_client_secret.trim().is_empty(),
+        "smtp_configured": state.mailer.is_configured(),
         "soundcloud_configured": state.sc.is_configured(),
         "youtube_configured": !state.youtube_api_key.trim().is_empty(),
         "cache_entries": state.cache.len()
@@ -317,9 +351,140 @@ async fn login(
             Json(json!({ "error": "Rate limit exceeded" })),
         );
     }
-    match state.db.login(&body.identifier, &body.password) {
+    match state
+        .db
+        .login(&body.identifier, &body.password, body.totp_code.as_deref())
+    {
         Ok((token, user)) => (StatusCode::OK, Json(json!({ "token": token, "user": user }))),
-        Err(e) => (StatusCode::UNAUTHORIZED, Json(json!({ "error": e }))),
+        Err(LoginError::Requires2FA) => (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "requires_2fa": true, "error": "Please enter your 6-digit 2FA code" })),
+        ),
+        Err(LoginError::Invalid(e)) => (StatusCode::UNAUTHORIZED, Json(json!({ "error": e }))),
+    }
+}
+
+async fn change_username(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+    Json(body): Json<ChangeUsernameRequest>,
+) -> impl IntoResponse {
+    let user = match require_user(&state, &headers) {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    match state.db.change_username(&user.id, &body.new_username) {
+        Ok(updated) => (StatusCode::OK, Json(json!({ "user": updated }))),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))),
+    }
+}
+
+async fn change_password(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+    Json(body): Json<ChangePasswordRequest>,
+) -> impl IntoResponse {
+    let user = match require_user(&state, &headers) {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    match state
+        .db
+        .change_password(&user.id, &body.current_password, &body.new_password)
+    {
+        Ok(()) => (StatusCode::OK, Json(json!({ "ok": true }))),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))),
+    }
+}
+
+async fn request_email_change(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+    Json(body): Json<RequestEmailChange>,
+) -> impl IntoResponse {
+    let user = match require_user(&state, &headers) {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    let code = match state
+        .db
+        .create_email_verification(&user.id, &body.new_email, &body.password)
+    {
+        Ok(c) => c,
+        Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))),
+    };
+    match state
+        .mailer
+        .send_email_verification(&body.new_email, &user.username, &code)
+        .await
+    {
+        Ok(()) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "message": "Verification code sent to your new email" })),
+        ),
+        Err(e) => (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": e }))),
+    }
+}
+
+async fn confirm_email_change(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+    Json(body): Json<CodeRequest>,
+) -> impl IntoResponse {
+    let user = match require_user(&state, &headers) {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    match state.db.confirm_email_verification(&user.id, &body.code) {
+        Ok(updated) => (StatusCode::OK, Json(json!({ "user": updated }))),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))),
+    }
+}
+
+async fn setup_2fa(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let user = match require_user(&state, &headers) {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    match state.db.setup_2fa(&user.id) {
+        Ok((secret, otpauth_url)) => (
+            StatusCode::OK,
+            Json(json!({ "secret": secret, "otpauth_url": otpauth_url })),
+        ),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))),
+    }
+}
+
+async fn enable_2fa(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+    Json(body): Json<CodeRequest>,
+) -> impl IntoResponse {
+    let user = match require_user(&state, &headers) {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    match state.db.enable_2fa(&user.id, &body.code) {
+        Ok(updated) => (StatusCode::OK, Json(json!({ "user": updated }))),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))),
+    }
+}
+
+async fn disable_2fa(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+    Json(body): Json<CodeRequest>,
+) -> impl IntoResponse {
+    let user = match require_user(&state, &headers) {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    match state.db.disable_2fa(&user.id, &body.code) {
+        Ok(updated) => (StatusCode::OK, Json(json!({ "user": updated }))),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))),
     }
 }
 

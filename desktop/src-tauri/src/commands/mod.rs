@@ -733,6 +733,7 @@ pub async fn server_login(
     state: State<'_, Arc<AppState>>,
     identifier: String,
     password: String,
+    totp_code: Option<String>,
 ) -> Result<ServerUser, String> {
     let base = server_base_url(&state)?;
     let client = reqwest::Client::new();
@@ -740,7 +741,8 @@ pub async fn server_login(
         .post(format!("{}/api/v1/auth/login", base))
         .json(&serde_json::json!({
             "identifier": identifier,
-            "password": password
+            "password": password,
+            "totp_code": totp_code
         }))
         .send()
         .await
@@ -749,6 +751,9 @@ pub async fn server_login(
     let status = resp.status();
     let json: Value = resp.json().await.map_err(|e| e.to_string())?;
     if !status.is_success() {
+        if json.get("requires_2fa").and_then(|v| v.as_bool()) == Some(true) {
+            return Err("REQUIRES_2FA".to_string());
+        }
         return Err(json
             .get("error")
             .and_then(|v| v.as_str())
@@ -793,6 +798,152 @@ pub async fn server_logout(state: State<'_, Arc<AppState>>) -> Result<(), String
             .await;
     }
     state.db.delete_oauth_token("osamusiz_server")
+}
+
+async fn authed_post_json(
+    state: &AppState,
+    path: &str,
+    body: Value,
+) -> Result<Value, String> {
+    let base = server_base_url(state)?;
+    let token = state
+        .db
+        .get_oauth_token("osamusiz_server")?
+        .map(|t| t.0)
+        .ok_or_else(|| "Please sign in first".to_string())?;
+    let client = reqwest::Client::new();
+    let resp = client
+        .post(format!("{}{}", base, path))
+        .header("Authorization", format!("Bearer {}", token))
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("Server request failed: {e}"))?;
+    let status = resp.status();
+    let json: Value = resp.json().await.map_err(|e| e.to_string())?;
+    if !status.is_success() {
+        return Err(json
+            .get("error")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Request failed")
+            .to_string());
+    }
+    Ok(json)
+}
+
+#[tauri::command]
+pub async fn server_change_username(
+    state: State<'_, Arc<AppState>>,
+    new_username: String,
+) -> Result<ServerUser, String> {
+    let json = authed_post_json(
+        &state,
+        "/api/v1/account/username",
+        serde_json::json!({ "new_username": new_username }),
+    )
+    .await?;
+    serde_json::from_value(json.get("user").cloned().ok_or("Missing user")?)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn server_change_password(
+    state: State<'_, Arc<AppState>>,
+    current_password: String,
+    new_password: String,
+) -> Result<(), String> {
+    let _ = authed_post_json(
+        &state,
+        "/api/v1/account/password",
+        serde_json::json!({
+            "current_password": current_password,
+            "new_password": new_password
+        }),
+    )
+    .await?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn server_request_email_change(
+    state: State<'_, Arc<AppState>>,
+    new_email: String,
+    password: String,
+) -> Result<String, String> {
+    let json = authed_post_json(
+        &state,
+        "/api/v1/account/email/request",
+        serde_json::json!({ "new_email": new_email, "password": password }),
+    )
+    .await?;
+    Ok(json
+        .get("message")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Verification code sent")
+        .to_string())
+}
+
+#[tauri::command]
+pub async fn server_confirm_email_change(
+    state: State<'_, Arc<AppState>>,
+    code: String,
+) -> Result<ServerUser, String> {
+    let json = authed_post_json(
+        &state,
+        "/api/v1/account/email/confirm",
+        serde_json::json!({ "code": code }),
+    )
+    .await?;
+    serde_json::from_value(json.get("user").cloned().ok_or("Missing user")?)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn server_setup_2fa(
+    state: State<'_, Arc<AppState>>,
+) -> Result<(String, String), String> {
+    let json = authed_post_json(&state, "/api/v1/account/2fa/setup", serde_json::json!({})).await?;
+    let secret = json
+        .get("secret")
+        .and_then(|v| v.as_str())
+        .ok_or("Missing secret")?
+        .to_string();
+    let otpauth = json
+        .get("otpauth_url")
+        .and_then(|v| v.as_str())
+        .ok_or("Missing otpauth_url")?
+        .to_string();
+    Ok((secret, otpauth))
+}
+
+#[tauri::command]
+pub async fn server_enable_2fa(
+    state: State<'_, Arc<AppState>>,
+    code: String,
+) -> Result<ServerUser, String> {
+    let json = authed_post_json(
+        &state,
+        "/api/v1/account/2fa/enable",
+        serde_json::json!({ "code": code }),
+    )
+    .await?;
+    serde_json::from_value(json.get("user").cloned().ok_or("Missing user")?)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn server_disable_2fa(
+    state: State<'_, Arc<AppState>>,
+    code: String,
+) -> Result<ServerUser, String> {
+    let json = authed_post_json(
+        &state,
+        "/api/v1/account/2fa/disable",
+        serde_json::json!({ "code": code }),
+    )
+    .await?;
+    serde_json::from_value(json.get("user").cloned().ok_or("Missing user")?)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

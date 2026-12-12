@@ -2,12 +2,14 @@ mod api;
 mod auth;
 mod cache;
 mod database;
+mod mail;
 mod soundcloud;
 
 use crate::api::{build_router, RateLimiter, ServerState};
 use crate::auth::SoundCloudAuthManager;
 use crate::cache::MetadataCache;
 use crate::database::ServerDatabase;
+use crate::mail::SmtpMailer;
 use crate::soundcloud::SoundCloudClient;
 use reqwest::Client;
 use std::net::SocketAddr;
@@ -61,6 +63,7 @@ async fn main() {
         sc,
         cache,
         db,
+        mailer: SmtpMailer::from_env(),
         rate_limiter: RateLimiter::new(rate_limit),
         http,
         youtube_api_key,

@@ -138,9 +138,26 @@ export const api = {
   getServerStatus: () => invoke<ServerStatus>("get_server_status"),
   serverRegister: (username: string, email: string, password: string) =>
     invoke<ServerUser>("server_register", { username, email, password }),
-  serverLogin: (identifier: string, password: string) =>
-    invoke<ServerUser>("server_login", { identifier, password }),
+  serverLogin: (identifier: string, password: string, totpCode?: string) =>
+    invoke<ServerUser>("server_login", {
+      identifier,
+      password,
+      totpCode: totpCode ?? null,
+    }),
   serverLogout: () => invoke<void>("server_logout"),
+  serverChangeUsername: (newUsername: string) =>
+    invoke<ServerUser>("server_change_username", { newUsername }),
+  serverChangePassword: (currentPassword: string, newPassword: string) =>
+    invoke<void>("server_change_password", { currentPassword, newPassword }),
+  serverRequestEmailChange: (newEmail: string, password: string) =>
+    invoke<string>("server_request_email_change", { newEmail, password }),
+  serverConfirmEmailChange: (code: string) =>
+    invoke<ServerUser>("server_confirm_email_change", { code }),
+  serverSetup2fa: () => invoke<[string, string]>("server_setup_2fa"),
+  serverEnable2fa: (code: string) =>
+    invoke<ServerUser>("server_enable_2fa", { code }),
+  serverDisable2fa: (code: string) =>
+    invoke<ServerUser>("server_disable_2fa", { code }),
   serverStartGoogleLogin: async (): Promise<string> => {
     const [url, stateId] = await invoke<[string, string]>("server_start_google_login");
     await openUrl(url);

@@ -149,7 +149,7 @@ export const Sidebar: React.FC = () => {
                 {serverStatus?.user ? serverStatus.user.username : "Sign In"}
               </div>
               <div className="text-[10.5px] text-[#A0A0A0] truncate">
-                {serverStatus?.online ? "Server Online" : "Local Mode"}
+                {serverStatus?.user ? serverStatus.user.email : "Account & Sync"}
               </div>
             </div>
           )}

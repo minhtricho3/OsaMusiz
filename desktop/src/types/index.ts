@@ -171,6 +171,7 @@ export interface ServerUser {
   username: string;
   email: string;
   created_at: number;
+  totp_enabled?: boolean;
 }
 
 export interface ServerStatus {

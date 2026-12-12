@@ -316,6 +316,8 @@ pub struct ServerUser {
     pub username: String,
     pub email: String,
     pub created_at: i64,
+    #[serde(default)]
+    pub totp_enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
